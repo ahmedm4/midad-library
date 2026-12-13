@@ -112,7 +112,7 @@ const allowedEmails = () => (Deno.env.get("ALLOWED_EMAILS") || "").split(/[,\s]+
 // مواقع الكتب التي يخدمها الوسيط لأي زائر بلا حساب (كي لا يصير وسيطاً مفتوحاً لكل الإنترنت)
 const PUBLIC_HOSTS = ["alfeker.net", "mediafire.com", "drive.google.com", "docs.google.com", "googleusercontent.com",
   "dropbox.com", "dropboxusercontent.com", "narjeslibrary.com", "ww-api.com", "ablibrary.net", "archive.org",
-  "wikisource.org", "inahj.org", "imamhussain.org", "rafed.net", "haydarya.org"];
+  "wikisource.org", "inahj.org", "imamhussain.org", "rafed.net", "haydarya.org", "imamkadhim.com"];
 const isPublicHost = (u: string) => {
   try { const h = new URL(u).hostname.toLowerCase(); return PUBLIC_HOSTS.some((d) => h === d || h.endsWith("." + d)); }
   catch { return false; }
@@ -389,6 +389,58 @@ function hyDetail(h: string, cat: string, sid: string) {
   const it = hyItems(h.replace('<div class="ace_bio_info">', '<span class="ace_item">'), cat).find((x) => x.id === `${cat}:${sid}`) || {};
   const bio = decode(stripTags(((h.match(/<div class="ace_bio_text">([\s\S]*?)<\/div>/) || [])[1] || "").replace(/<\/p>/g, "\n"))).trim();
   return { ...it, id: `${cat}:${sid}`, cat, files, desc: bio.slice(0, 1500), title: (it as any).title || hyTitle(h) };
+}
+
+/* ── «مكتبة الإمام الكاظم (ع)» (imamkadhim.com/book) ──
+   ووردبريس: الفهرس كاملاً من واجهة REST المفتوحة (wp/v2/book مع _embed: العنوان والغلاف والأبواب؛ نحو ٥٠٠ كتاب)،
+   يُحفظ في ذاكرة الدالة ٦ ساعات. صفحة الكتاب تحمل بيانات schema.org (ld+json): المؤلف والأبواب وعدد الصفحات،
+   و workExample لكل ملف (جزء) مع DownloadAction → رابط PDF مباشر في wp-content/uploads/books/. */
+const IK = "https://www.imamkadhim.com";
+let ikCat: { at: number; items: any[] } | null = null;
+async function ikCatalog() {
+  if (ikCat && Date.now() - ikCat.at < 6 * 3600e3) return ikCat.items;
+  // الصفحة الأولى تكشف عدد الصفحات (X-WP-TotalPages)، ثم البقية بالتوازي
+  const one = async (page: number) => {
+    const r = await fetch(`${IK}/wp-json/wp/v2/book?per_page=100&page=${page}&_embed=wp:featuredmedia,wp:term&_fields=id,title,link,date,_links,_embedded`, { headers: { "User-Agent": UA } });
+    if (!r.ok) { if (page > 1) return { list: [] as any[], pages: 0 }; throw new Error("imamkadhim HTTP " + r.status); }
+    return { list: await r.json() as any[], pages: +(r.headers.get("x-wp-totalpages") || 1) };
+  };
+  const first = await one(1);
+  const rest = await Promise.all(Array.from({ length: Math.min(19, Math.max(0, first.pages - 1)) }, (_, k) => one(k + 2)));
+  const items: any[] = [];
+  for (const x of [first, ...rest].flatMap((p) => p.list)) {
+    const terms = ((x._embedded || {})["wp:term"] || []).flat();
+    const fm = (((x._embedded || {})["wp:featuredmedia"]) || [])[0] || {};
+    const sizes = (fm.media_details || {}).sizes || {};
+    items.push({
+      id: String(x.id), title: decode(stripTags((x.title || {}).rendered || "")), link: x.link, date: String(x.date || "").slice(0, 10),
+      cats: terms.filter((t: any) => t.taxonomy === "category").map((t: any) => decode(t.name)),
+      cover: fm.source_url || "", thumb: (sizes.medium_large || sizes.large || sizes.medium || {}).source_url || fm.source_url || "",
+    });
+  }
+  if (items.length) ikCat = { at: Date.now(), items };
+  return items;
+}
+function ikDetail(html: string, base: any) {
+  let book: any = null;
+  for (const m of html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
+    try {
+      const d = JSON.parse(m[1]);
+      for (const x of (d["@graph"] || [d])) if (String(x["@type"]).includes("Book") && x.workExample) book = x;
+    } catch { /* كتلة أخرى */ }
+  }
+  if (!book) return { ...base, files: [] };
+  const works = Array.isArray(book.workExample) ? book.workExample : [book.workExample];
+  const files = works.map((w: any, i: number) => {
+    const dl = (w.potentialAction || []).find((a: any) => a["@type"] === "DownloadAction");
+    const name = String(w.name || "");
+    // «العنوان — الجزء 1 - كتاب الطهارة» ← «الجزء 1 - كتاب الطهارة»
+    const label = name.includes(" — ") ? name.split(" — ").slice(1).join(" — ").trim() : (works.length > 1 ? `الجزء ${i + 1}` : name);
+    return { url: dl ? dl.target : "", label, pages: +w.numberOfPages || 0 };
+  }).filter((f: any) => /^https?:\/\//.test(f.url));
+  const author = Array.isArray(book.author) ? book.author.map((a: any) => a.name).join("، ") : (book.author || {}).name || "";
+  const desc = decode(stripTags((html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || ""));
+  return { ...base, title: book.name || base.title, author, genre: book.genre || base.cats, pages: +book.numberOfPages || 0, cover: book.image || base.cover, files, desc };
 }
 
 /* ── المستضيفات والمرايا ── */
@@ -739,7 +791,7 @@ Deno.serve(async (req) => {
   try {
     const b = await req.json().catch(() => ({}));
     const action = String(b.action || "list");
-    if (action === "version") return json({ fn: "alfeker", fnVersion: "2026.11.25" });
+    if (action === "version") return json({ fn: "alfeker", fnVersion: "2026.12.13" });
 
     // لوحة التحكم: المصدر موقوف؟ الزوار بلا حساب ممنوعون؟ المستخدم معطّلة عنه الإمكانية؟
     {
@@ -748,7 +800,8 @@ Deno.serve(async (req) => {
       const isIH = action.startsWith("ih_") || (action === "fetch" && /imamhussain\.org/i.test(String(b.url || "")));
       const isRF = action.startsWith("rf_") || (action === "fetch" && /rafed\.net/i.test(String(b.url || "")));
       const isHY = action.startsWith("hy_") || (action === "fetch" && /haydarya\.org/i.test(String(b.url || "")));
-      const src = isIH ? "imamhussain" : isRF ? "rafed" : isHY ? "haydarya" : isNarjes ? "narjes" : action === "fetch" ? "" : "alfeker";
+      const isIK = action.startsWith("ik_") || (action === "fetch" && /imamkadhim\.com/i.test(String(b.url || "")));
+      const src = isIH ? "imamhussain" : isRF ? "rafed" : isHY ? "haydarya" : isIK ? "imamkadhim" : isNarjes ? "narjes" : action === "fetch" ? "" : "alfeker";
       if (src && cfg.sources && cfg.sources[src] === false) return json({ error: "هذا المصدر موقوف حالياً من إدارة التطبيق", code: "source_off" }, 403);
       const who = await callerUser(req);
       if (!who && cfg.discover_anonymous === false && src) return json({ error: "«استكشف» متاح لأصحاب الحسابات فقط — سجّل الدخول من زر السحابة ☁️", code: "auth" }, 401);
@@ -823,6 +876,34 @@ Deno.serve(async (req) => {
     }
 
     // مكتبة الروضة الحيدرية: الأبواب (شجرة)، والقوائم (باب | الكل | بحث)، والتفاصيل
+    // مكتبة الإمام الكاظم (ع): الأبواب (من الفهرس)، والقوائم (باب | الكل | بحث)، والتفاصيل
+    if (action === "ik_sections") {
+      const counts = new Map<string, number>();
+      for (const it of await ikCatalog()) for (const c of it.cats) counts.set(c, (counts.get(c) || 0) + 1);
+      return json({ sections: [...counts].sort((a, b) => b[1] - a[1]).map(([label, count]) => ({ label, count })) });
+    }
+    if (action === "ik_list") {
+      const q = arNorm(String(b.q || "").slice(0, 120));
+      const cat = String(b.cat || "").slice(0, 200);
+      const page = Math.max(1, Math.min(500, Math.floor(+b.page || 1)));
+      const per = 48;
+      let items = await ikCatalog();
+      if (cat) items = items.filter((x) => x.cats.includes(cat));
+      if (q) { const words = q.split(" ").filter(Boolean); items = items.filter((x) => { const hay = arNorm(`${x.title} ${x.cats.join(" ")}`); return words.every((w) => hay.includes(w)); }); }
+      return json({ items: items.slice((page - 1) * per, page * per), page, total: items.length, hasMore: items.length > page * per });
+    }
+    if (action === "ik_detail") {
+      const id = String(b.id || "").trim();
+      // العميل يرسل بطاقة الكتاب (الرابط والغلاف) فلا حاجة لتحميل الفهرس كله؛ وإلا من الفهرس
+      const c = b.item && typeof b.item === "object" ? b.item : null;
+      const ok = c && /^https:\/\/www\.imamkadhim\.com\/book\//.test(String(c.link || ""));
+      const it = ok ? { id, title: String(c.title || ""), link: String(c.link), date: String(c.date || ""), cats: Array.isArray(c.cats) ? c.cats.map(String) : [], cover: String(c.cover || ""), thumb: String(c.thumb || "") }
+        : (await ikCatalog()).find((x) => x.id === id);
+      if (!it) return json({ error: "الكتاب غير موجود في فهرس الموقع" }, 404);
+      const { link, ...base } = it;
+      return json(ikDetail(await getHtml(link), base));
+    }
+
     if (action === "hy_sections") return json({ sections: await hySections() });
     if (action === "hy_list") {
       const q = arNorm(String(b.q || "").slice(0, 120));

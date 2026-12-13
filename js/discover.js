@@ -82,6 +82,7 @@ const Discover = (() => {
     narjes: { name: 'مكتبة نرجس', sub: 'كتب عربية مصوّرة (PDF) — narjeslibrary.com (عبر خادمك)' },
     imamhussain: { name: 'إصدارات العتبة الحسينية', sub: 'كتب ومجلات العتبة الحسينية المقدسة (PDF) — publication.imamhussain.org (عبر خادمك)' },
     rafed: { name: 'مكتبة رافد', sub: 'آلاف الكتب الإسلامية بنصّها الكامل، وبعضها PDF — lib.rafed.net (عبر خادمك)' },
+    imamkadhim: { name: 'مكتبة الإمام الكاظم (ع)', sub: 'كتب إسلامية PDF بأغلفتها — imamkadhim.com (عبر خادمك)' },
     haydarya: { name: 'مكتبة الروضة الحيدرية', sub: 'المكتبة المختصة بأمير المؤمنين (ع) — كتب PDF من haydarya.org (عبر خادمك)' },
   };
   // «إصدارات العتبة الحسينية»: شريحتان ثابتتان ثم الأبواب (الجهات الناشرة) من الموقع، تُحفظ يوماً
@@ -165,6 +166,7 @@ const Discover = (() => {
             <button class="disc-src" data-src="imamhussain">📘 ${SOURCES.imamhussain.name}</button>
             <button class="disc-src" data-src="rafed">📙 ${SOURCES.rafed.name}</button>
             <button class="disc-src" data-src="haydarya">📒 ${SOURCES.haydarya.name}</button>
+            <button class="disc-src" data-src="imamkadhim">📓 ${SOURCES.imamkadhim.name}</button>
           </div>
           <button class="disc-x" title="إغلاق">✕</button>
         </div>
@@ -208,6 +210,7 @@ const Discover = (() => {
     if (source === 'imamhussain') return renderIhChips();
     if (source === 'rafed') return renderRfChips();
     if (source === 'haydarya') return renderHyChips();
+    if (source === 'imamkadhim') return renderIkChips();
     const cats = source === 'alfeker' ? ALFEKER_CATS : (source === 'wikisource' ? WIKISOURCE_CATS : (source === 'ablibrary' ? AB_CATS : (source === 'narjes' ? NARJES_CATS : CATS)));
     chipsEl.innerHTML = cats.map((c) => `<button class="disc-chip" data-q="${esc(c.q || '')}" data-catid="${esc(c.catid || '')}">${c.label}</button>`).join('');
     chipsEl.querySelectorAll('.disc-chip').forEach((ch) => ch.onclick = () => {
@@ -288,6 +291,7 @@ const Discover = (() => {
     }
     else if (source === 'rafed') { rfCat = '0'; renderRfChips(); search(''); }
     else if (source === 'haydarya') { hyCat = ''; renderHyChips(); search(''); }
+    else if (source === 'imamkadhim') { ikCatSel = ''; renderIkChips(); search(''); }
     else search('', CATS[0].q);
   }
 
@@ -410,8 +414,8 @@ const Discover = (() => {
           let page = d.page || 1;
           moreFn = async () => { page++; const dd = await Cloud.invokeFn('alfeker', { ...req, page }); if (!dd.hasMore) moreFn = null; return fresh(dd.items); };
         }
-      } else if (source === 'rafed' || source === 'haydarya') {
-        cards = await (source === 'rafed' ? searchRafed : searchHaydarya)(q, my);
+      } else if (source === 'rafed' || source === 'haydarya' || source === 'imamkadhim') {
+        cards = await (source === 'rafed' ? searchRafed : source === 'haydarya' ? searchHaydarya : searchImamkadhim)(q, my);
         if (!cards) return;
       } else if (source === 'narjes') {
         if (!window.Cloud || !Cloud.fnReady || !Cloud.fnReady()) { if (my === curReq) status('فعّل المزامنة السحابية أولاً (زر ☁️) لاستخدام مصدر «مكتبة نرجس».'); return; }
@@ -564,6 +568,7 @@ const Discover = (() => {
     if (ds.src === 'imamhussain') return openIhDetail(ds);
     if (ds.src === 'rafed') return openRafedDetail(ds);
     if (ds.src === 'haydarya') return openHaydaryaDetail(ds);
+    if (ds.src === 'imamkadhim') return openImamkadhimDetail(ds);
     const id = ds.id;
     sheet.hidden = false;
     sheet.innerHTML = `<div class="disc-sheet-box"><div class="disc-spin big"></div><p>جارٍ جلب تفاصيل الكتاب…</p></div>`;
@@ -1749,6 +1754,75 @@ const Discover = (() => {
           const id = await Library.addRemoteBook({
             blob: file.blob, name: titleOf(f, i), kind: 'pdf', title: titleOf(f, i), author: it.author || '', category: 'دين', cover, expectedSize: file.size,
             series: multi ? seriesOf(base, short(f, i), i + 1, pdfs.length, 'haydarya:' + ds.id) : undefined, shelves: multi ? [base] : undefined,
+          });
+          if (id && cover) { try { await Store.updateBook(id, { coverFrom: 'site' }); } catch {} }
+          return id;
+        },
+      })),
+    });
+  }
+
+  /* ── مكتبة الإمام الكاظم (ع) — imamkadhim.com/book (ووردبريس؛ الفهرس والتفاصيل عبر خادمك) ── */
+  let ikSecs = null, ikCatSel = '';
+  const ikItems = new Map();
+  try { const c = JSON.parse(localStorage.getItem('midad-ik-sections') || 'null'); if (c && Date.now() - c.at < 864e5 && c.list && c.list.length) ikSecs = c.list; } catch {}
+  async function ensureIkSections() {
+    if (ikSecs) return ikSecs;
+    try {
+      const d = await Cloud.invokeFn('alfeker', { action: 'ik_sections' });
+      if (d && d.sections && d.sections.length) { ikSecs = d.sections; try { localStorage.setItem('midad-ik-sections', JSON.stringify({ at: Date.now(), list: ikSecs })); } catch {} }
+    } catch {}
+    return ikSecs;
+  }
+  function renderIkChips() {
+    const chip = (s) => `<button class="disc-chip${s.label === ikCatSel || (!s.cat && !ikCatSel) ? ' on' : ''}" data-cat="${esc(s.cat || '')}">${esc(s.title || s.label)}${s.count ? ` <small class="dc-n">${fmtCount(s.count)}</small>` : ''}</button>`;
+    chipsEl.classList.add('af');
+    chipsEl.innerHTML = chip({ title: '📚 كل الكتب', cat: '' }) + (ikSecs || []).map((s) => chip({ ...s, cat: s.label })).join('');
+    chipsEl.querySelectorAll('.disc-chip').forEach((ch) => ch.onclick = () => {
+      chipsEl.querySelectorAll('.disc-chip').forEach((x) => x.classList.remove('on'));
+      ch.classList.add('on'); input.value = ''; ikCatSel = ch.dataset.cat; search('');
+    });
+  }
+  async function searchImamkadhim(q, my) {
+    if (!window.Cloud || !Cloud.fnReady || !Cloud.fnReady()) { if (my === curReq) needCloud(SOURCES.imamkadhim.name); return null; }
+    const term = (q || '').trim();
+    const req = term ? { action: 'ik_list', q: term } : { action: 'ik_list', cat: ikCatSel };
+    const map = (it) => { ikItems.set(it.id, it); return { source: 'imamkadhim', id: it.id, title: it.title, author: (it.cats || [])[0] || '', cover: it.thumb || it.cover, meta: it.date ? it.date.slice(0, 4) : '' }; };
+    const seen = new Set();
+    const fresh = (l) => (l || []).filter((b) => !seen.has(b.id) && seen.add(b.id)).map(map);
+    const d = await Cloud.invokeFn('alfeker', req);
+    if (my !== curReq) return null;
+    if (!ikSecs) ensureIkSections().then((l) => { if (l && source === 'imamkadhim') renderIkChips(); });
+    if (d.hasMore) { let page = d.page || 1; moreFn = async () => { page++; const dd = await Cloud.invokeFn('alfeker', { ...req, page }); if (!dd.hasMore) moreFn = null; return fresh(dd.items); }; }
+    return fresh(d.items);
+  }
+  async function openImamkadhimDetail(ds) {
+    sheet.hidden = false;
+    sheet.innerHTML = `<div class="disc-sheet-box"><div class="disc-spin big"></div><p>جارٍ جلب تفاصيل الكتاب…</p></div>`;
+    let d;
+    try { d = await Cloud.invokeFn('alfeker', { action: 'ik_detail', id: ds.id, item: ikItems.get(ds.id) }); }
+    catch (e) { sheet.innerHTML = `<div class="disc-sheet-box"><p>تعذّر جلب التفاصيل: ${esc(e.message || e)}</p><button class="btn-ghost disc-back">رجوع</button></div>`; sheet.querySelector('.disc-back').onclick = closeSheet; return; }
+    // «… – ٣٠ جزءاً» / «… – ثلاثة أجزاء» في العنوان: اسم السلسلة بدونه
+    const full = (d.title || ds.title || 'بدون عنوان').trim();
+    const files = d.files || [];
+    const multi = files.length > 1;
+    const base = multi ? full.replace(/\s+[–—-]\s+[^–—-]*(جزء|أجزاء|مجلد|مجلدات)[^–—-]*$/, '').trim() : full;
+    const titleOf = (f) => (multi ? `${base} — ${f.label}` : full);
+    const facts = [(d.genre || []).length ? 'الباب: ' + esc((d.genre || []).join('، ')) : '', d.pages ? `${esc(String(d.pages))} صفحة` : ''].filter(Boolean).join('<br>');
+    await partsSheet({
+      title: full, author: d.author || '', cover: d.thumb || d.cover || ds.cover, facts, base,
+      link: (ikItems.get(ds.id) || {}).link || 'https://www.imamkadhim.com/book/', linkText: 'صفحة الكتاب في مكتبة الإمام الكاظم (ع)',
+      addLabel: '📕 أضِف إلى مكتبتي (PDF)',
+      parts: files.map((f, i) => ({
+        short: f.label, title: titleOf(f), manual: f.url, size: f.pages ? f.pages + ' ص' : '',
+        add: async (say) => {
+          const coverP = siteCoverOnce(d.cover);
+          const file = await proxyFile(f.url);
+          const cover = await coverP;
+          say && say('جارٍ الإضافة…');
+          const id = await Library.addRemoteBook({
+            blob: file.blob, name: titleOf(f), kind: 'pdf', title: titleOf(f), author: d.author || '', category: 'دين', cover, expectedSize: file.size,
+            series: multi ? seriesOf(base, f.label, i + 1, files.length, 'imamkadhim:' + ds.id) : undefined, shelves: multi ? [base] : undefined,
           });
           if (id && cover) { try { await Store.updateBook(id, { coverFrom: 'site' }); } catch {} }
           return id;
