@@ -57,6 +57,21 @@ function showGate(msg, signedIn) {
   $('#gate-msg').textContent = msg;
   $('#login-form').hidden = !!signedIn; $('#gate-actions').hidden = !signedIn;
 }
+// شريط تشخيص صغير أسفل الصفحة: خطوات الإقلاع وأي خطأ — يختفي حين ترتسم اللوحة بنجاح
+const diagSteps = [];
+function diag(step, bad) {
+  let el = document.getElementById('ad-diag');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'ad-diag';
+    el.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:9999;padding:6px 12px;font:12px/1.6 Tahoma,sans-serif;direction:rtl;background:#1b1530;color:#cdbfe8;border-top:1px solid #3a2f55;white-space:pre-wrap';
+    document.body.appendChild(el);
+  }
+  diagSteps.push((bad ? '✗ ' : '✓ ') + step);
+  el.textContent = 'تشخيص لوحة التحكم: ' + diagSteps.join(' ← ');
+  if (bad) { el.style.background = '#4a1620'; el.style.color = '#ffd6d6'; }
+}
+const diagDone = () => { const el = document.getElementById('ad-diag'); if (el && !/✗/.test(el.textContent)) el.remove(); };
+
 // رسالة انتظار (لا صفحة فارغة) أثناء التحميل
 function showLoading(msg) {
   $('#app').hidden = true; $('#gate').hidden = false;
@@ -68,13 +83,18 @@ const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => se
 async function boot() {
   if (!cfg.url || !cfg.anonKey) return showGate('إعداد المشروع غير موجود في هذه النسخة.');
   showLoading('⏳ جارٍ فتح لوحة التحكم…');
+  diag('بدء');
   const createClient = window.__midadSbFactory || (await withTimeout(import(SDK_URL), 20000, 'تحميل مكتبة Supabase — تحقّق من الاتصال')).createClient; // (الأول للاختبار)
+  diag('المكتبة');
   sb = createClient(cfg.url, cfg.anonKey, { auth: { persistSession: true, autoRefreshToken: true } });
   const { data } = await withTimeout(sb.auth.getSession(), 15000, 'قراءة جلسة الدخول — أغلق نوافذ مِداد الأخرى ثم أعد المحاولة');
   session = data.session;
+  diag(session ? 'الجلسة' : 'لا جلسة');
+  if (!session) diagDone();
   if (!session) return showGate('سجّل الدخول بحساب المسؤول.');
   try {
     const me = await withTimeout(api('me'), 30000, 'الاتصال بدالة «admin»');
+    diag('الخادم');
     $('#me-email').textContent = me.email;
     $('#gate').hidden = true; $('#app').hidden = false;
     go(location.hash.slice(1) || 'overview');
@@ -118,8 +138,16 @@ async function go(view) {
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
   $('#view-title').textContent = TITLES[view];
   $('#view').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
-  try { await VIEWS[view](); }
+  try {
+    await VIEWS[view]();
+    if (document.getElementById('ad-diag')) {
+      const r = $('#app').getBoundingClientRect(), side = $('.ad-side').getBoundingClientRect();
+      diag(`الرسم (${Math.round(r.width)}×${Math.round(r.height)}، الشريط ${Math.round(side.width)}×${Math.round(side.height)}، ${innerWidth}×${innerHeight})`);
+      setTimeout(diagDone, 4000);
+    }
+  }
   catch (e) {
+    diag('الرسم: ' + (e && e.message), true);
     if (e.code === 'setup' || e.code === 'nofn') return showSetup(e.message);
     if (e.code === 'oldfn') {
       $('#view').innerHTML = `<div class="empty">⚠ ${esc(e.message)}<br><br>أعد نشر الدوال من مجلد المشروع، ثم أعد تنفيذ <code>supabase/admin_setup.sql</code>:<pre dir="ltr" style="text-align:left;user-select:all;margin-top:10px">supabase functions deploy admin --no-verify-jwt
@@ -563,7 +591,7 @@ async function viewHealth() {
 const VIEWS = { overview: viewOverview, pending: viewPending, users: viewUsers, activity: viewActivity, errors: viewErrors, health: viewHealth, features: viewFeatures, settings: viewSettings, announce: viewAnnounce, audit: viewAudit };
 window.__adminState = state; // للاختبار
 // أي خطأ غير متوقَّع أثناء الإقلاع يظهر في الصفحة (مع زرّ الخروج) بدل شاشة فارغة
-const bootFailed = (e) => { if ($('#app').hidden) showGate('تعذّر فتح اللوحة: ' + ((e && e.message) || e) + ' — أعد تحميل الصفحة.', !!session); };
+const bootFailed = (e) => { diag('خطأ: ' + ((e && (e.stack || e.message)) || e).toString().slice(0, 300), true); if ($('#app').hidden) showGate('تعذّر فتح اللوحة: ' + ((e && e.message) || e) + ' — أعد تحميل الصفحة.', !!session); };
 boot().catch(bootFailed);
 window.addEventListener('unhandledrejection', (e) => bootFailed(e.reason));
 window.addEventListener('error', (e) => bootFailed(e.error || e.message));
