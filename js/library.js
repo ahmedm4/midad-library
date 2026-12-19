@@ -517,7 +517,7 @@ const Library = (() => {
     overlay.querySelector('.ud-cancel').onclick = close;
     overlay.onclick = (e) => { if (e.target === overlay) close(); };
     const body = overlay.querySelector('.cr-body');
-    let filter = 'issues', busy = false, rep;
+    let filter = 'issues', busy = false, rep, oldSrv = false;
 
     const LBL = { ok: 'في السحابة', pending: 'لم يُرفع بعد', missing: 'على جهاز آخر فقط', toobig: 'أكبر من حدّ المخزن', text: 'نصّي — مُزامَن' };
     const meter = (label, used, limit) => {
@@ -529,6 +529,7 @@ const Library = (() => {
     async function load() {
       try { rep = await Cloud.storageReport(); }
       catch (e) { body.innerHTML = `<p class="cr-empty">${esc(e.message || 'تعذّر الفحص')}</p>`; return; }
+      if (rep.provider === 'drive' && oldSrv !== null && Cloud.oldServerAvailable) { try { oldSrv = await Cloud.oldServerAvailable(); } catch { oldSrv = false; } }
       draw();
     }
     function draw(msg) {
@@ -580,7 +581,9 @@ const Library = (() => {
             : b.local && b.type === 'pdf' && b.cloud === 'ok' ? `<button data-b="pin" data-id="${esc(b.id)}" aria-pressed="${b.pinned}" title="أبقِه على هذا الجهاز دائماً">${b.pinned ? '📌 مثبّت' : '📌'}</button>` : ''}
         </li>`).join('')}</ul>` : `<p class="cr-empty">${filter === 'issues' ? '✓ لا شيء يحتاج انتباهاً — كل كتبك في السحابة' : 'لا كتب هنا'}</p>`}
         ${n((b) => b.cloud === 'missing') ? '<p class="cloud-google-note" style="margin-top:10px">«على جهاز آخر فقط»: ملفه لم يصل السحابة بعد. افتح التطبيق على الجهاز الذي أضفته منه وسيُرفع تلقائياً في الخلفية.</p>' : ''}
-        ${n((b) => b.cloud === 'toobig') ? '<p class="cloud-google-note">«أكبر من حدّ المخزن»: أعد فتح التطبيق على الجهاز الذي فيه الكتاب — الإصدار الحالي يرفع الملفات الكبيرة مقسّمةً.</p>' : ''}`;
+        ${n((b) => b.cloud === 'toobig') ? '<p class="cloud-google-note">«أكبر من حدّ المخزن»: أعد فتح التطبيق على الجهاز الذي فيه الكتاب — الإصدار الحالي يرفع الملفات الكبيرة مقسّمةً.</p>' : ''}
+        ${drive && oldSrv ? `<div class="cr-old"><p class="cloud-google-note">نسختك القديمة على خادم التطبيق (حساب البريد) ما زالت محفوظة بعد النقل إلى Drive.</p>
+          <button data-a="oldsrv">🧹 احذف من الخادم ما وصل إلى Drive</button></div>` : ''}`;
 
       body.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => { filter = b.dataset.f; draw(); }));
       const setMsg = (t) => { const m = body.querySelector('.cr-msg'); if (m) m.textContent = t; };
@@ -592,6 +595,18 @@ const Library = (() => {
       if (down) down.onclick = () => run(async () => {
         const r = await Cloud.downloadBooks(notLocal.map((b) => b.id), (d, t) => setMsg(`⏳ جارٍ التنزيل… ${d}/${t}`));
         toast(r.failed ? `نُزّل ${r.done} وتعذّر ${r.failed}` : `✓ نُزّلت ${r.done} كتب — متاحة دون اتصال`, r.failed ? '' : 'gold');
+      });
+      const os = body.querySelector('[data-a="oldsrv"]');
+      if (os) os.onclick = () => run(async () => {
+        setMsg('⏳ جارٍ مقارنة ملفات الخادم بما في Drive…');
+        const r = await Cloud.oldServerScan((d, t) => setMsg(`⏳ فحص صور الكتب… ${d}/${t}`));
+        if (!r.safe.length) { setMsg(r.keep.length ? `لا شيء آمن للحذف: ${r.keep.length} ملف (${fmtBytes(r.keepBytes)}) غير موجود في Drive بالحجم نفسه.` : '✓ لا ملفات لك على الخادم.'); return; }
+        const ok = await uiConfirm(`وُجد على الخادم ${r.safe.length} ملفاً (${fmtBytes(r.safeBytes)}) موجودة كلها في Drive بالحجم نفسه. ستُحذف من الخادم نهائياً، ولا يمكن التراجع عن ذلك، لكن نسختها في Drive تبقى ولا تتأثر كتبك ولا تقدّمك.${r.keep.length ? `\n\nلن يُحذف ${r.keep.length} ملفاً (${fmtBytes(r.keepBytes)}) لأنها ليست في Drive بالحجم نفسه.` : ''}`, { title: 'حذف النسخة القديمة من الخادم؟', okText: 'احذف من الخادم', icon: '🧹', danger: true });
+        if (!ok) return openCloudReport(); // نافذة التأكيد تغلق هذه النافذة
+        toast('⏳ جارٍ الحذف من الخادم…');
+        const n2 = await Cloud.oldServerFree(r.safe);
+        toast(`✓ حُذف ${n2} ملفاً من الخادم — تحرّر ${fmtBytes(r.safeBytes)}`, 'gold');
+        openCloudReport();
       });
       const free = body.querySelector('[data-a="free"]');
       if (free) free.onclick = async () => {
@@ -714,8 +729,11 @@ create policy "midad_own_files" on storage.objects for all
   function renderStats() {
     const reading = books.filter((b) => states[b.id].pct > 0 && !states[b.id].finished).length;
     const done = books.filter((b) => states[b.id].finished).length;
+    const titles = collapseSeries(books).length;
     $('#lib-stats').innerHTML = `
-      <span><b>${books.length}</b>كتاب</span>
+      ${titles < books.length
+        ? `<span title="السلسلة متعددة الأجزاء تُعدّ عنواناً واحداً"><b>${titles}</b>عنواناً · <b>${books.length}</b>مجلداً</span>`
+        : `<span><b>${books.length}</b>كتاب</span>`}
       <span><b>${reading}</b>قيد القراءة</span>
       <span><b>${done}</b>مكتمل</span>`;
     const streak = Store.getStreak ? Store.getStreak() : 0;

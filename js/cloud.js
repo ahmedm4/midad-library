@@ -1260,6 +1260,94 @@ const Cloud = (() => {
       copied, bytes, failed, missing, stopped, ok: !stopped && !missing.length,
     };
   }
+  /* ── تحرير مساحة الخادم بعد النقل إلى Drive ──
+     يعمل في وضع Drive بجلسة حساب البريد المحفوظة على هذا الجهاز. لا يُحذف من الخادم إلا ملف
+     موجود في Drive بالحجم نفسه (والكتاب المقسّم: مجموع أجزائه = حجمه في Drive). صفوف الكتب
+     (نصوص صغيرة) تبقى كما هي، فلا يظنّ جهاز على حساب البريد أن ملفاً لم يُرفع فيعيد رفعه. */
+  let oldSrv = null;
+  async function oldServer() {
+    if (oldSrv) return oldSrv;
+    const c = getCfg(); if (!c) return null;
+    const createClient = window.__midadSbFactory || (await import(SDK_URL)).createClient;
+    const cl = createClient(c.url, c.anonKey, { auth: { persistSession: true, autoRefreshToken: false } });
+    const { data } = await cl.auth.getSession();
+    if (!data || !data.session) return null;
+    oldSrv = { cl, uid: data.session.user.id };
+    return oldSrv;
+  }
+  async function oldServerAvailable() {
+    if (initDone) { try { await initDone; } catch {} }
+    if (!sb || !sb.isDrive || !user) return false;
+    try { return !!(await oldServer()); } catch { return false; }
+  }
+  async function oldServerScan(onProgress) {
+    const o = await oldServer();
+    if (!o) throw new Error('لا توجد جلسة لحساب البريد على هذا الجهاز');
+    const st = o.cl.storage.from(BUCKET);
+    const listAll = async (dir) => {
+      const out = [];
+      for (let offset = 0; offset < 20000; offset += 1000) {
+        const { data, error } = await st.list(dir, { limit: 1000, offset });
+        if (error) throw error;
+        out.push(...(data || []));
+        if (!data || data.length < 1000) break;
+      }
+      return out;
+    };
+    const top = await listAll(o.uid);
+    const { data: df, error: dfe } = await sb.storage.from(BUCKET).list('m');
+    if (dfe) throw dfe;
+    const dSize = new Map((df || []).map((f) => [f.name, (f.metadata && f.metadata.size) || 0]));
+    const files = top.filter((f) => f && f.id);
+    const sizeOf = (f) => (f.metadata && f.metadata.size) || 0;
+    const safe = [], keep = [];
+    let safeBytes = 0, keepBytes = 0;
+    const groups = new Map(); // معرّف الكتاب ⇒ ملفاته على الخادم
+    for (const f of files) {
+      const m = /^(.+?)(\.part\d+|\.parts)?$/.exec(f.name);
+      const id = m[1];
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id).push(f);
+    }
+    for (const [id, fl] of groups) {
+      const parts = fl.filter((f) => /\.part\d+$/.test(f.name));
+      const whole = fl.find((f) => f.name === id);
+      const bytes = fl.reduce((t, f) => t + sizeOf(f), 0);
+      const want = parts.length ? parts.reduce((t, f) => t + sizeOf(f), 0) : (whole ? sizeOf(whole) : -1);
+      const d = dSize.get(id) || 0;
+      if (d > 0 && d === want) { for (const f of fl) safe.push(`${o.uid}/${f.name}`); safeBytes += bytes; }
+      else { keep.push({ id, bytes, why: d ? 'size' : 'absent' }); keepBytes += bytes; }
+    }
+    // صور كتب EPUB
+    const books = top.filter((f) => f && !f.id && f.name === 'assets').length ? await listAll(`${o.uid}/assets`) : [];
+    let i = 0;
+    for (const b of books) {
+      if (onProgress) { try { onProgress(++i, books.length); } catch {} }
+      const imgs = (await listAll(`${o.uid}/assets/${b.name}`)).filter((f) => f && f.id);
+      if (!imgs.length) continue;
+      const { data: have } = await sb.storage.from(BUCKET).list(`m/assets/${b.name}`);
+      const hs = new Map((have || []).map((f) => [f.name, (f.metadata && f.metadata.size) || 0]));
+      for (const a of imgs) {
+        if (hs.has(a.name)) { safe.push(`${o.uid}/assets/${b.name}/${a.name}`); safeBytes += sizeOf(a); }
+        else { keep.push({ id: b.name, bytes: sizeOf(a), why: 'absent' }); keepBytes += sizeOf(a); }
+      }
+    }
+    return { safe, safeBytes, keep, keepBytes, books: groups.size };
+  }
+  async function oldServerFree(paths, onProgress) {
+    const o = await oldServer();
+    if (!o) throw new Error('لا توجد جلسة لحساب البريد على هذا الجهاز');
+    const own = paths.filter((p) => p.startsWith(o.uid + '/'));
+    let done = 0;
+    for (let i = 0; i < own.length; i += 100) {
+      const { error } = await o.cl.storage.from(BUCKET).remove(own.slice(i, i + 100));
+      if (error) throw new Error(friendlyErr(error));
+      done = Math.min(own.length, i + 100);
+      if (onProgress) { try { onProgress(done, own.length); } catch {} }
+    }
+    return done;
+  }
+
   // التحويل: هذا الجهاز يعمل على Drive من الآن (حساب البريد وبياناته تبقى كما هي)
   function migrateFinish() {
     try { localStorage.setItem(MODE_KEY, 'drive'); localStorage.setItem('midad-migrated', String(Date.now())); } catch {}
@@ -1268,6 +1356,7 @@ const Cloud = (() => {
 
   return {
     migrateAccount, migrateSignIn, migrateRun, migrateFinish,
+    oldServerAvailable, oldServerScan, oldServerFree,
     init, configure, disconnect, isConfigured, isSignedIn,
     signIn, signUp, signOut, syncAll, onStatus,
     pushBook, pushMeta, pushState, ensureAssets, pushDeck, pushStats, syncStats, syncSettings, deleteBook, ensurePayload,
