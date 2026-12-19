@@ -57,15 +57,24 @@ function showGate(msg, signedIn) {
   $('#gate-msg').textContent = msg;
   $('#login-form').hidden = !!signedIn; $('#gate-actions').hidden = !signedIn;
 }
+// رسالة انتظار (لا صفحة فارغة) أثناء التحميل
+function showLoading(msg) {
+  $('#app').hidden = true; $('#gate').hidden = false;
+  $('#gate-msg').textContent = msg;
+  $('#login-form').hidden = true; $('#gate-actions').hidden = true;
+}
+// كل خطوة في الإقلاع بمهلة: إن علِقت (شبكة، مكتبة لم تُحمَّل، قفل جلسة) نعرض السبب بدل صفحة فارغة
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error(`انتهت مهلة ${what}`), { code: 'timeout' })), ms))]);
 async function boot() {
   if (!cfg.url || !cfg.anonKey) return showGate('إعداد المشروع غير موجود في هذه النسخة.');
-  const createClient = window.__midadSbFactory || (await import(SDK_URL)).createClient; // (الأول للاختبار)
+  showLoading('⏳ جارٍ فتح لوحة التحكم…');
+  const createClient = window.__midadSbFactory || (await withTimeout(import(SDK_URL), 20000, 'تحميل مكتبة Supabase — تحقّق من الاتصال')).createClient; // (الأول للاختبار)
   sb = createClient(cfg.url, cfg.anonKey, { auth: { persistSession: true, autoRefreshToken: true } });
-  const { data } = await sb.auth.getSession();
+  const { data } = await withTimeout(sb.auth.getSession(), 15000, 'قراءة جلسة الدخول — أغلق نوافذ مِداد الأخرى ثم أعد المحاولة');
   session = data.session;
   if (!session) return showGate('سجّل الدخول بحساب المسؤول.');
   try {
-    const me = await api('me');
+    const me = await withTimeout(api('me'), 30000, 'الاتصال بدالة «admin»');
     $('#me-email').textContent = me.email;
     $('#gate').hidden = true; $('#app').hidden = false;
     go(location.hash.slice(1) || 'overview');
@@ -553,4 +562,8 @@ async function viewHealth() {
 
 const VIEWS = { overview: viewOverview, pending: viewPending, users: viewUsers, activity: viewActivity, errors: viewErrors, health: viewHealth, features: viewFeatures, settings: viewSettings, announce: viewAnnounce, audit: viewAudit };
 window.__adminState = state; // للاختبار
-boot();
+// أي خطأ غير متوقَّع أثناء الإقلاع يظهر في الصفحة (مع زرّ الخروج) بدل شاشة فارغة
+const bootFailed = (e) => { if ($('#app').hidden) showGate('تعذّر فتح اللوحة: ' + ((e && e.message) || e) + ' — أعد تحميل الصفحة.', !!session); };
+boot().catch(bootFailed);
+window.addEventListener('unhandledrejection', (e) => bootFailed(e.reason));
+window.addEventListener('error', (e) => bootFailed(e.error || e.message));

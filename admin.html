@@ -66,5 +66,16 @@
 
   <script src="js/config.js"></script>
   <script src="js/admin.js" type="module"></script>
+  <script>
+    // إن لم يُحمَّل ملف اللوحة أصلاً (شبكة أو نسخة مخزّنة تالفة) نُظهر رسالة بدل صفحة فارغة
+    setTimeout(function () {
+      var g = document.getElementById('gate'), a = document.getElementById('app');
+      if (g && a && g.hidden && a.hidden) {
+        g.hidden = false;
+        document.getElementById('login-form').hidden = true;
+        document.getElementById('gate-msg').innerHTML = 'تعذّر تحميل لوحة التحكم. <a href="admin.html?r=' + Date.now() + '">أعد التحميل</a> — وإن تكرّر فافتحها من المتصفح مباشرة.';
+      }
+    }, 9000);
+  </script>
 </body>
 </html>

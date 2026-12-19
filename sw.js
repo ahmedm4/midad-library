@@ -1,5 +1,5 @@
 /* ═══════ مِداد — عامل الخدمة (عمل بلا إنترنت) ═══════ */
-const VERSION = 'midad-v150';
+const VERSION = 'midad-v151';
 const SHELL = [
   './', 'index.html',
   'css/main.css', 'css/reader.css',
@@ -63,8 +63,10 @@ self.addEventListener('fetch', (e) => {
     e.respondWith((async () => {
       try {
         const net = await fetch(req, { cache: 'no-cache' });
-        const c = await caches.open(VERSION); c.put('index.html', net.clone()); return net;
-      } catch { return (await caches.match('index.html')) || (await caches.match('./')); }
+        // نحفظ الصفحة الرئيسية فقط باسم index.html (لا لوحة التحكم ولا غيرها — كانت تُخزَّن مكانها خطأً)
+        if (net.ok && /\/(index\.html)?$/.test(url.pathname)) { const c = await caches.open(VERSION); c.put('index.html', net.clone()); }
+        return net;
+      } catch { return (/\/admin\.html$/.test(url.pathname) && await caches.match(req)) || (await caches.match('index.html')) || (await caches.match('./')); }
     })());
     return;
   }
