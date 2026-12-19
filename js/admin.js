@@ -32,7 +32,7 @@ let state = { view: 'overview', users: null, config: null, overview: null, audit
 let usersFilter = 'all', usersQuery = '', usersSort = { k: 'created_at', dir: -1 };
 
 function toast(msg, kind = '') {
-  const t = document.createElement('div'); t.className = 'ad-toast ' + kind; t.textContent = msg;
+  const t = document.createElement('div'); t.className = 'cp-toast ' + kind; t.textContent = msg;
   $('#toasts').appendChild(t); setTimeout(() => t.remove(), 3800);
 }
 async function api(action, body = {}) {
@@ -60,9 +60,9 @@ function showGate(msg, signedIn) {
 // شريط تشخيص صغير أسفل الصفحة: خطوات الإقلاع وأي خطأ — يختفي حين ترتسم اللوحة بنجاح
 const diagSteps = [];
 function diag(step, bad) {
-  let el = document.getElementById('ad-diag');
+  let el = document.getElementById('cp-diag');
   if (!el) {
-    el = document.createElement('div'); el.id = 'ad-diag';
+    el = document.createElement('div'); el.id = 'cp-diag';
     el.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:9999;padding:6px 12px;font:12px/1.6 Tahoma,sans-serif;direction:rtl;background:#1b1530;color:#cdbfe8;border-top:1px solid #3a2f55;white-space:pre-wrap';
     document.body.appendChild(el);
   }
@@ -70,7 +70,7 @@ function diag(step, bad) {
   el.textContent = 'تشخيص لوحة التحكم: ' + diagSteps.join(' ← ');
   if (bad) { el.style.background = '#4a1620'; el.style.color = '#ffd6d6'; }
 }
-const diagDone = () => { const el = document.getElementById('ad-diag'); if (el && !/✗/.test(el.textContent)) el.remove(); };
+const diagDone = () => { const el = document.getElementById('cp-diag'); if (el && !/✗/.test(el.textContent)) el.remove(); };
 
 // رسالة انتظار (لا صفحة فارغة) أثناء التحميل
 function showLoading(msg) {
@@ -140,8 +140,8 @@ async function go(view) {
   $('#view').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
   try {
     await VIEWS[view]();
-    if (document.getElementById('ad-diag')) {
-      const r = $('#app').getBoundingClientRect(), side = $('.ad-side').getBoundingClientRect();
+    if (document.getElementById('cp-diag')) {
+      const r = $('#app').getBoundingClientRect(), side = $('.cp-side').getBoundingClientRect();
       diag(`الرسم (${Math.round(r.width)}×${Math.round(r.height)}، الشريط ${Math.round(side.width)}×${Math.round(side.height)}، ${innerWidth}×${innerHeight})`);
       setTimeout(diagDone, 4000);
     }
@@ -232,7 +232,7 @@ async function viewOverview() {
         <small style="color:var(--muted)">${pct.toFixed(1)}٪ من الحدّ المجاني — مستخدمو Google يحفظون في Drive حساباتهم لا في مخزنك</small></div>
     </div>
     <div class="grid2">
-      <div class="panel"><h3>بانتظار الموافقة ${d.pending.length ? `<button class="ad-btn small ok" id="ov-approve-all">✓ قبول الكل (${nf(d.pending.length)})</button>` : ''}</h3>
+      <div class="panel"><h3>بانتظار الموافقة ${d.pending.length ? `<button class="cp-btn small ok" id="ov-approve-all">✓ قبول الكل (${nf(d.pending.length)})</button>` : ''}</h3>
         ${d.pending.length ? `<div class="pend-list">${d.pending.slice(0, 6).map((u) => pendRow(u, false)).join('')}</div>` : '<div class="empty">✓ لا طلبات معلّقة</div>'}</div>
       <div class="panel"><h3>أحدث المستخدمين</h3>
         <div class="pend-list">${d.recent.map((u) => `<div class="pend"><div class="who"><b>${esc(u.email)}</b><span>${pillProv(u.provider)} ${pillStatus(u.status)} · ${ago(u.created_at)}</span></div></div>`).join('') || '<div class="empty">—</div>'}</div></div>
@@ -245,8 +245,8 @@ async function viewOverview() {
 const pendRow = (u, check = true) => `<div class="pend" data-email="${esc(u.email)}">
     ${check ? `<input type="checkbox" class="pend-chk" aria-label="تحديد ${esc(u.email)}">` : ''}
     <div class="who"><b>${esc(u.email)}</b><span>${pillProv(u.provider)} · طلب ${ago(u.created_at)}${u.provider === 'email' && u.confirmed === false ? ' · لم يؤكّد بريده' : ''}</span></div>
-    <button class="ad-btn small ok" data-act="approve">✓ قبول</button>
-    <button class="ad-btn small bad" data-act="block">✕ رفض</button></div>`;
+    <button class="cp-btn small ok" data-act="approve">✓ قبول</button>
+    <button class="cp-btn small bad" data-act="block">✕ رفض</button></div>`;
 function wirePendRows() {
   document.querySelectorAll('.pend[data-email] [data-act]').forEach((b) => (b.onclick = async () => {
     const email = b.closest('.pend').dataset.email;
@@ -260,9 +260,9 @@ async function viewPending() {
   const users = (await loadUsers()).filter((u) => u.status === 'pending');
   if (!users.length) { $('#view').innerHTML = '<div class="panel"><div class="empty">✓ لا طلبات بانتظار الموافقة.<br><small>الطلبات الجديدة تظهر هنا، وعددها في القائمة الجانبية.</small></div></div>'; return; }
   $('#view').innerHTML = `<div class="panel">
-    <div class="toolbar"><label class="ad-btn small"><input type="checkbox" id="pend-all" style="accent-color:var(--gold)"> تحديد الكل</label>
-      <button class="ad-btn small ok" id="pend-approve" disabled>✓ قبول المحدَّد</button>
-      <button class="ad-btn small bad" id="pend-block" disabled>✕ رفض المحدَّد</button>
+    <div class="toolbar"><label class="cp-btn small"><input type="checkbox" id="pend-all" style="accent-color:var(--gold)"> تحديد الكل</label>
+      <button class="cp-btn small ok" id="pend-approve" disabled>✓ قبول المحدَّد</button>
+      <button class="cp-btn small bad" id="pend-block" disabled>✕ رفض المحدَّد</button>
       <span style="color:var(--muted);font-size:12.5px;margin-inline-start:auto">${nf(users.length)} طلب</span></div>
     <div class="pend-list">${users.map((u) => pendRow(u)).join('')}</div></div>`;
   wirePendRows();
@@ -308,7 +308,7 @@ function drawUsers() {
       <td class="num" data-l="المساحة">${u.provider === 'google' ? 'Drive' : fmtBytes(u.bytes) + (quotaOf(u) ? `<small class="q ${u.bytes >= quotaOf(u) * 1048576 ? 'full' : ''}"> / ${nf(quotaOf(u))} م.ب</small>` : '')}</td>
       <td data-l="التسجيل">${fmtDate(u.created_at)}</td>
       <td data-l="آخر نشاط">${ago(u.last_seen || u.last_sign_in)}</td>
-      <td><div class="row-actions">${u.status === 'pending' ? '<button class="ad-btn small ok" data-q="approve">قبول</button>' : ''}<button class="ad-btn small" data-q="open">إدارة</button></div></td>
+      <td><div class="row-actions">${u.status === 'pending' ? '<button class="cp-btn small ok" data-q="approve">قبول</button>' : ''}<button class="cp-btn small" data-q="open">إدارة</button></div></td>
     </tr>`).join('')}</tbody></table></div>` : '<div class="panel"><div class="empty">لا نتائج</div></div>';
   document.querySelectorAll('#u-table th[data-k]').forEach((th) => (th.onclick = () => { usersSort = { k: th.dataset.k, dir: usersSort.k === th.dataset.k ? -usersSort.dir : -1 }; drawUsers(); }));
   document.querySelectorAll('#u-table tr[data-email]').forEach((tr) => {
@@ -342,23 +342,23 @@ async function openUser(email) {
       ${u.provider === 'email' ? `<dt>البريد مؤكَّد</dt><dd>${u.confirmed === false ? 'لا' : u.confirmed ? 'نعم' : '—'}</dd><dt>الكتب في السحابة</dt><dd>${nf(u.books)}</dd><dt>المساحة</dt><dd>${fmtBytes(u.bytes)}</dd>` : '<dt>التخزين</dt><dd>Google Drive الخاص به</dd>'}
     </dl>
     <section><b>حالة الحساب</b><div class="btns">
-      <button class="ad-btn small ok" data-st="approved" ${u.status === 'approved' ? 'disabled' : ''}>✓ قبول</button>
-      <button class="ad-btn small" data-st="pending" ${u.status === 'pending' || u.email === me ? 'disabled' : ''}>⏳ إعادة للانتظار</button>
-      <button class="ad-btn small bad" data-st="blocked" ${u.status === 'blocked' || u.email === me ? 'disabled' : ''}>⛔ حظر</button></div></section>
+      <button class="cp-btn small ok" data-st="approved" ${u.status === 'approved' ? 'disabled' : ''}>✓ قبول</button>
+      <button class="cp-btn small" data-st="pending" ${u.status === 'pending' || u.email === me ? 'disabled' : ''}>⏳ إعادة للانتظار</button>
+      <button class="cp-btn small bad" data-st="blocked" ${u.status === 'blocked' || u.email === me ? 'disabled' : ''}>⛔ حظر</button></div></section>
     <section><b>الدور</b><div class="btns">
-      ${u.role === 'admin' ? `<button class="ad-btn small" data-role="user" ${u.email === me ? 'disabled' : ''}>إزالة صلاحية المسؤول</button>` : '<button class="ad-btn small" data-role="admin">🛡 جعله مسؤولاً</button>'}</div></section>
+      ${u.role === 'admin' ? `<button class="cp-btn small" data-role="user" ${u.email === me ? 'disabled' : ''}>إزالة صلاحية المسؤول</button>` : '<button class="cp-btn small" data-role="admin">🛡 جعله مسؤولاً</button>'}</div></section>
     <section><b>الإمكانيات <small style="font-weight:400">(«افتراضي» = إعداد الموقع العام)</small></b>
       ${Object.entries(FEATURES).map(([k, f]) => `<div class="switch-row"><div><b>${f.label}</b><p>الافتراضي الآن: ${featDefault(k, defaults) ? 'مفعّل' : 'معطّل'}</p></div>
         <div class="tri" data-k="${k}">${[['def', 'افتراضي'], ['on', 'مفعّل'], ['off', 'معطّل']].map(([v, l]) => `<button data-v="${v}" class="${triOf(k) === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`).join('')}
-      <div class="btns" style="margin-top:10px"><button class="ad-btn small gold" id="save-feat">حفظ الإمكانيات</button></div></section>
+      <div class="btns" style="margin-top:10px"><button class="cp-btn small gold" id="save-feat">حفظ الإمكانيات</button></div></section>
     ${u.provider === 'email' ? `<section><b>حدّ المساحة السحابية</b>
       <p style="color:var(--muted);font-size:12.5px;margin:4px 0 8px">فارغ = حدّ الموقع العام (${conf.quota_mb ? nf(conf.quota_mb) + ' م.ب' : 'بلا حدّ'}) · 0 = بلا حدّ لهذا المستخدم · يستعمل الآن ${fmtBytes(u.bytes)}</p>
       <div class="btns"><input type="number" min="0" step="50" id="u-quota" class="num-in" value="${u.quota_mb ?? ''}" placeholder="افتراضي" aria-label="الحدّ بالميغابايت"> <span>م.ب</span>
-      <button class="ad-btn small" id="save-quota">حفظ الحدّ</button></div></section>` : ''}
+      <button class="cp-btn small" id="save-quota">حفظ الحدّ</button></div></section>` : ''}
     <section><b>ملاحظة خاصة (لا يراها المستخدم)</b><textarea id="u-note" maxlength="500">${esc(u.note || '')}</textarea>
-      <div class="btns" style="margin-top:8px"><button class="ad-btn small" id="save-note">حفظ الملاحظة</button></div></section>
+      <div class="btns" style="margin-top:8px"><button class="cp-btn small" id="save-note">حفظ الملاحظة</button></div></section>
     ${u.email !== me ? `<div class="danger-zone"><b>حذف الحساب نهائياً</b><p>${u.provider === 'email' ? 'يُحذف الحساب وكتبه وملفاته من السحابة ولا يمكن التراجع. كتبه على أجهزته تبقى محلياً.' : 'يُحذف سجلّه هنا فقط؛ بياناته في Google Drive الخاص به لا تُمسّ. إن عاد سيُعامَل كتسجيل جديد.'}</p>
-      <button class="ad-btn small bad" id="del-user">🗑 حذف الحساب</button></div>` : ''}`;
+      <button class="cp-btn small bad" id="del-user">🗑 حذف الحساب</button></div>` : ''}`;
   document.body.append(bg, d);
   const close = () => { bg.remove(); d.remove(); };
   bg.onclick = close; d.querySelector('.x-btn').onclick = close;
@@ -396,7 +396,7 @@ async function viewFeatures() {
   $('#view').innerHTML = `<div class="panel"><h3>الإمكانيات الافتراضية <small>تنطبق على كل مستخدم مقبول ما لم تُغيَّر له من «المستخدمون ← إدارة»</small></h3>
     ${Object.entries(FEATURES).map(([k, f]) => `<div class="switch-row"><div><b>${f.label}</b><p>${f.desc}${overrides(k) ? ` · <span style="color:var(--gold-soft)">${nf(overrides(k))} مستخدم بإعداد خاص</span>` : ''}</p></div>
       <button class="switch" role="switch" data-k="${k}" aria-checked="${featDefault(k, defaults)}" aria-label="${f.label}"></button></div>`).join('')}
-    <div class="save-bar"><button class="ad-btn gold" id="save-defaults">حفظ</button></div></div>
+    <div class="save-bar"><button class="cp-btn gold" id="save-defaults">حفظ</button></div></div>
     <div class="panel"><h3>كيف تعمل الإمكانيات؟</h3><p style="color:var(--muted);line-height:1.9">تُفرض على الخادم نفسه لا في الواجهة فقط: المزامنة عبر صلاحيات قاعدة البيانات (RLS)، والمساعد في دالة <b>ai</b>، والاستكشاف في دالة <b>alfeker</b>. المسؤول يملك كل الإمكانيات دائماً. المستخدم بلا إمكانية المزامنة يبقى يقرأ كتبه على جهازه كالمعتاد.</p></div>`;
   wireSwitches();
   $('#save-defaults').onclick = async () => {
@@ -426,10 +426,10 @@ async function viewSettings() {
         <span><input type="number" min="0" step="50" id="quota-mb" class="num-in" value="${+c.quota_mb || 0}" aria-label="الحدّ بالميغابايت"> م.ب</span></div></div>
     <div class="panel"><h3>إشعار بالطلبات الجديدة</h3>
       ${sw('notify_email', c.notify_email, 'إشعار بالبريد', 'رسالة لبريد كل مسؤول عند كل طلب تسجيل جديد. تحتاج السرّ RESEND_API_KEY في Supabase (حساب مجاني في resend.com).')}
-      <div class="btns" style="margin:6px 0 12px"><button class="ad-btn small" id="notify-test">✉️ أرسل رسالة تجريبية لبريدي</button></div>
+      <div class="btns" style="margin:6px 0 12px"><button class="cp-btn small" id="notify-test">✉️ أرسل رسالة تجريبية لبريدي</button></div>
       <div class="switch-row"><div><b>إشعارات المتصفح</b><p>تنبيه على هذا الجهاز حين يصل طلب جديد واللوحة أو التطبيق مفتوحان.</p></div>
-        <button class="ad-btn small" id="notify-browser"></button></div></div>
-    <div class="save-bar"><button class="ad-btn gold" id="save-settings">حفظ الإعدادات</button></div>`;
+        <button class="cp-btn small" id="notify-browser"></button></div></div>
+    <div class="save-bar"><button class="cp-btn gold" id="save-settings">حفظ الإعدادات</button></div>`;
   wireSwitches();
   const nb = $('#notify-browser');
   const nbDraw = () => { const p = 'Notification' in window ? Notification.permission : 'unsupported'; nb.textContent = p === 'granted' ? '✓ مفعّلة' : p === 'denied' ? 'محظورة من المتصفح' : p === 'unsupported' ? 'غير مدعومة' : '🔔 فعّلها'; nb.disabled = p !== 'default'; };
@@ -451,10 +451,10 @@ async function viewAnnounce() {
   const a = (await loadConfig()).announcement || {};
   $('#view').innerHTML = `<div class="panel"><h3>إعلان أعلى المكتبة <small>يظهر لكل مستخدمي التطبيق، ويستطيع كلٌّ إخفاءه حتى تغيّر النص</small></h3>
     <div class="switch-row"><div><b>تفعيل الإعلان</b></div><button class="switch" role="switch" id="ann-on" aria-checked="${!!a.active}" aria-label="تفعيل الإعلان"></button></div>
-    <label class="ad-field" style="margin:12px 0">النوع<div class="seg" id="ann-kind">${[['info', '📢 معلومة'], ['warn', '⚠️ تنبيه'], ['success', '✅ خبر سارّ']].map(([v, l]) => `<button data-v="${v}" class="${(a.kind || 'info') === v ? 'on' : ''}">${l}</button>`).join('')}</div></label>
-    <label class="ad-field">النص<textarea id="ann-text" rows="4" maxlength="600" placeholder="مثال: أُضيفت أقسام جديدة في «استكشف»…">${esc(a.text || '')}</textarea></label>
+    <label class="cp-field" style="margin:12px 0">النوع<div class="seg" id="ann-kind">${[['info', '📢 معلومة'], ['warn', '⚠️ تنبيه'], ['success', '✅ خبر سارّ']].map(([v, l]) => `<button data-v="${v}" class="${(a.kind || 'info') === v ? 'on' : ''}">${l}</button>`).join('')}</div></label>
+    <label class="cp-field">النص<textarea id="ann-text" rows="4" maxlength="600" placeholder="مثال: أُضيفت أقسام جديدة في «استكشف»…">${esc(a.text || '')}</textarea></label>
     <b style="display:block;margin-top:14px;font-size:13px;color:var(--muted)">معاينة</b><div class="ann-preview" id="ann-prev"></div>
-    <div class="save-bar"><button class="ad-btn gold" id="save-ann">حفظ ونشر</button></div></div>`;
+    <div class="save-bar"><button class="cp-btn gold" id="save-ann">حفظ ونشر</button></div></div>`;
   wireSwitches();
   const kind = () => $('#ann-kind button.on').dataset.v;
   const prev = () => { const p = $('#ann-prev'); p.className = 'ann-preview ' + kind(); p.innerHTML = `<span>${kind() === 'warn' ? '⚠️' : kind() === 'success' ? '✅' : '📢'}</span><p>${esc($('#ann-text').value || '…')}</p>`; };
@@ -533,7 +533,7 @@ async function viewErrors() {
   const gs = [...groups.values()].sort((a, b) => Date.parse(b.items[0].at) - Date.parse(a.items[0].at));
   const day = Date.now() - 864e5;
   $('#view').innerHTML = `<div class="toolbar"><span style="color:var(--muted);font-size:13px">${nf(list.length)} عطل في ${nf(gs.length)} نوع · آخر ٢٤ ساعة: ${nf(list.filter((e) => Date.parse(e.at) > day).length)}</span>
-      <button class="ad-btn small bad" id="err-clear-all" style="margin-inline-start:auto">🗑 مسح الكل</button></div>
+      <button class="cp-btn small bad" id="err-clear-all" style="margin-inline-start:auto">🗑 مسح الكل</button></div>
     <div class="err-list">${gs.map((g, i) => `<div class="err-g${errGroup === g.key ? ' open' : ''}" data-i="${i}">
       <button class="err-head"><span class="err-kind">${ERR_KIND[g.kind] || esc(g.kind)}</span><span class="err-msg">${esc(g.message)}</span>
         <span class="err-meta"><b>${nf(g.items.length)}×</b> · ${nf(g.devices.size)} جهاز · ${ago(g.items[0].at)}</span></button>
@@ -542,7 +542,7 @@ async function viewErrors() {
         <div class="table-wrap"><table><thead><tr><th>الوقت</th><th>الإصدار</th><th>الحساب</th><th>السياق</th></tr></thead><tbody>
         ${g.items.slice(0, 15).map((e) => `<tr><td data-l="الوقت">${esc(new Date(e.at).toLocaleString('ar'))}</td><td data-l="الإصدار">${esc(e.ver || '')}</td><td class="email" data-l="الحساب">${esc(e.email || '—')}</td><td data-l="السياق"><code class="ctx">${esc(Object.entries(e.context || {}).map(([k, v]) => `${k}=${v}`).join(' · '))}</code></td></tr>`).join('')}
         </tbody></table></div>
-        <div class="btns" style="margin-top:8px"><button class="ad-btn small" data-clear="${i}">✓ عولج — امسح هذا النوع</button></div>
+        <div class="btns" style="margin-top:8px"><button class="cp-btn small" data-clear="${i}">✓ عولج — امسح هذا النوع</button></div>
       </div></div>`).join('')}</div>`;
   document.querySelectorAll('.err-g').forEach((el) => {
     const g = gs[+el.dataset.i];
