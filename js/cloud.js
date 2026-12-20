@@ -91,8 +91,20 @@ const Cloud = (() => {
   let siteCfg = null;          // إعدادات الموقع (midad_config.app)
   try { const c = JSON.parse(localStorage.getItem('midad-site-cfg') || 'null'); if (c && c.v) siteCfg = c.v; } catch {}
   const usesBuiltinProject = () => !!(sb && !sb.isDrive && cfg && builtinCfg() && cfg.url === builtinCfg().url);
+  // في وضع Drive: هل حساب البريد المحفوظ على هذا الجهاز مسؤول؟ (لإظهار رابط لوحة التحكم؛ اللوحة نفسها تتحقّق من الخادم)
+  let emailAdmin = false;
+  async function checkEmailAdmin() {
+    emailAdmin = false;
+    try {
+      const o = await oldServer(); if (!o) return;
+      const { data } = await o.cl.from('midad_profiles').select('role').eq('id', o.uid).limit(1);
+      emailAdmin = !!(data && data[0] && data[0].role === 'admin');
+    } catch {}
+    emitStatus();
+  }
   async function loadProfile() {
     profile = null;
+    if (user && sb && sb.isDrive) checkEmailAdmin();
     if (!user || !usesBuiltinProject()) return null;
     try {
       const { data, error } = await sb.from('midad_profiles').select('status, role, features').eq('id', user.id).limit(1);
@@ -162,7 +174,14 @@ const Cloud = (() => {
     try { callFn('admin', { action: 'notify_signup', app: location.origin + location.pathname.replace(/[^/]*$/, '') }).catch(() => {}); } catch {}
   }
   async function adminCall(action, body = {}) {
-    const r = await callFn('admin', { action, ...body });
+    let r;
+    if (sb && sb.isDrive && emailAdmin) { // وضع Drive: لوحة المسؤول بجلسة حساب البريد
+      const o = await oldServer(); const c = getCfg();
+      const { data } = await o.cl.auth.getSession();
+      r = await fetch(`${c.url}/functions/v1/admin`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${data.session.access_token}`, 'apikey': c.anonKey },
+        body: JSON.stringify({ action, ...body }) });
+    } else r = await callFn('admin', { action, ...body });
     let d = null; try { d = await r.json(); } catch {}
     if (!r.ok || !d || d.error) throw new Error((d && d.error) || `admin ${r.status}`);
     return d;
@@ -1362,7 +1381,7 @@ const Cloud = (() => {
     pushBook, pushMeta, pushState, ensureAssets, pushDeck, pushStats, syncStats, syncSettings, deleteBook, ensurePayload,
     lastPayloadError: () => lastPayloadError,
     // لوحة التحكم
-    getProfile: () => profile, isAdmin: () => !!(profile && profile.role === 'admin'), can, canOpt, refreshProfile: async () => { await loadProfile(); if (accountOk() && user) { subscribe(); syncAll(); } return profile; },
+    getProfile: () => profile, isAdmin: () => !!(profile && profile.role === 'admin') || (emailAdmin && !!(sb && sb.isDrive)), can, canOpt, refreshProfile: async () => { await loadProfile(); if (accountOk() && user) { subscribe(); syncAll(); } return profile; },
     siteConfig: () => siteCfg || {}, loadSiteConfig, adminCall, myUsage,
     // Google Drive + حالة السحابة + دون اتصال
     googleAvailable, signInGoogle, provider: () => (sb && sb.isDrive ? 'drive' : (isConfigured() ? 'supabase' : 'none')),
