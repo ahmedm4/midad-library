@@ -2075,7 +2075,7 @@ ${ch.text.slice(0, 120000)}`;
     const prev = chapNow, spent = Date.now() - chapSince;
     chapNow = idx; chapSince = Date.now();
     // تقدّمٌ إلى ما بعد نهاية الفصل السابق، بعد ٣ دقائق فيه على الأقل
-    if (prev < 0 || idx < tocEndIdx(prev) || spent < 180000) return;
+    if (prev < 0 || prev >= tocItems.length || idx < tocEndIdx(prev) || spent < 180000) return;
     try { if (localStorage.getItem('midad-chkit-chip') === 'off') return; } catch {}
     if (!(window.Cloud && Cloud.aiReady && Cloud.aiReady())) return;
     showChapterChip(prev);
@@ -2156,7 +2156,7 @@ ${ch.text.slice(0, 120000)}`;
     return idx;
   }
   // نهاية الفصل: أول عنصر تالٍ في مستواه أو أعلى (الفصل يشمل أقسامه الفرعية)
-  const tocEndIdx = (idx) => { const lv = tocItems[idx].lvl || 1; for (let j = idx + 1; j < tocItems.length; j++) if ((tocItems[j].lvl || 1) <= lv) return j; return tocItems.length; };
+  const tocEndIdx = (idx) => { if (!tocItems[idx]) return tocItems.length; const lv = tocItems[idx].lvl || 1; for (let j = idx + 1; j < tocItems.length; j++) if ((tocItems[j].lvl || 1) <= lv) return j; return tocItems.length; };
 
   async function currentChapterText(forceIdx) {
     if (!isPdf && tocItems.length) {
