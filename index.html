@@ -402,6 +402,15 @@
       <p class="fld-hint" style="margin-top:8px;line-height:1.7">«ملء العرض» يجعل الصفحة تملأ عرض الشاشة (تُمرَّر عمودياً) — مناسب للقراءة على التابلت.</p>
     </section>
 
+    <section id="ayat-section">
+      <h4>الآيات القرآنية</h4>
+      <div class="bgmode-row" id="ayat-row">
+        <button data-ay="1" class="active">﴿﴾ ميّز الآيات</button>
+        <button data-ay="0">بلا</button>
+      </div>
+      <p class="fld-hint" style="margin-top:8px;line-height:1.7">يتعرّف على الآيات داخل الكتاب على جهازك وبلا اتصال. اضغط على آية لترى السورة ورقمها ونصّها المضبوط وتفسيرها.</p>
+    </section>
+
     <section id="layout-section">
       <h4>تخطيط الصفحات</h4>
       <div class="bgmode-row" id="spread-row">
@@ -558,6 +567,7 @@
       <button data-color="#faa2c1" style="--c:#faa2c1"></button>
     </div>
     <button class="hl-note-btn" id="hl-note-btn">📝 تظليل + ملاحظة</button>
+    <button class="hl-note-btn" id="hl-aya-btn" hidden>﴿﴾ الآية</button>
     <button class="hl-note-btn" id="hl-define-btn">📖 معنى</button>
     <button class="hl-note-btn" id="hl-translate-btn">🌐 ترجم</button>
     <button class="hl-note-btn" id="hl-explain-btn">✨ اشرح</button>
@@ -748,6 +758,7 @@
 <script src="js/cloud.js"></script>
 <script src="js/ocr-local.js"></script>
 <script src="js/arfix.js"></script>
+<script src="js/quran.js"></script>
 <script src="js/studio.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.js"></script>
 <script src="js/library.js"></script>

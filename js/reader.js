@@ -114,6 +114,7 @@ const Reader = (() => {
     settings = Store.getSettings();
     isPdf = book.type === 'pdf';
     celebrated = state.finished;
+    ayaRanges = [];
     chapNow = null; { const cc = $('#ck-chip'); if (cc) cc.hidden = true; }
     abReset(); // عناصر النص تُبنى من جديد مع كل فتح
     loReset();
@@ -211,6 +212,7 @@ const Reader = (() => {
           else setPage(startPage, false);
         }
         updateHUD();
+        markAyat();
       }, 30);
     }
 
@@ -333,7 +335,152 @@ const Reader = (() => {
   function renderContent() {
     contentEl.innerHTML = pristineHTML;
     totalChars = contentEl.textContent.length;
+    if (ayaRanges.length) wrapAyat();
     for (const h of (state.highlights || []).slice().sort((a, b) => a.start - b.start)) applyHighlightToDOM(h);
+  }
+
+  /* ═══════ الآيات القرآنية (js/quran.js) ═══════
+     الكتب النصية: تُعلَّم كل الآيات مرة بعد الفتح. صفحات PDF: عند بناء طبقة نص كل صفحة.
+     التعليم لونٌ وخطٌّ سفلي فقط: لا يغيّر قياس النص، فلا يتغيّر ترقيم الصفحات ولا مواضع التظليلات. */
+  let ayaRanges = [];
+  const ayatOn = () => !!(window.Quran && Quran.enabled());
+  // نص عنصر مع فراغ بين الكتل («كلمة</p><p>كلمة» كلمتان)، وخريطة تعيد مواضعه إلى النص الأصلي
+  function blockText(root) {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n, t = '', raw = 0, last = null; const cuts = [];
+    while ((n = w.nextNode())) {
+      const b = n.parentElement.closest('p,li,h2,h3,h4,blockquote,.verse > span,div');
+      if (last && b !== last) { t += '\n'; cuts.push([t.length, raw]); }
+      last = b; t += n.data; raw += n.data.length;
+    }
+    const back = (o) => { let a = 0, z = cuts.length; while (a < z) { const m = (a + z) >> 1; if (cuts[m][0] <= o) a = m + 1; else z = m; } return a ? cuts[a - 1][1] + o - cuts[a - 1][0] : o; };
+    return { t, back };
+  }
+  async function markAyat() {
+    const id = book && book.id;
+    if (!ayatOn() || isPdf) return;
+    try {
+      const { t, back } = blockText(contentEl), f = await Quran.find(t);
+      if (!isOpen || !book || book.id !== id || isPdf || !ayatOn()) return;
+      ayaRanges = f.map((x) => ({ ...x, start: back(x.start), end: back(x.end - 1) + 1 }));
+      wrapAyat();
+    } catch (e) { console.warn('ayat', e); }
+  }
+  function wrapAyat() {
+    const w = document.createTreeWalker(contentEl, NodeFilter.SHOW_TEXT); let n, pos = 0, i = 0; const jobs = [];
+    while ((n = w.nextNode())) {
+      const a = pos, b = pos + n.data.length; pos = b;
+      while (i < ayaRanges.length && ayaRanges[i].end <= a) i++;
+      for (let j = i; j < ayaRanges.length && ayaRanges[j].start < b; j++) jobs.push([n, Math.max(0, ayaRanges[j].start - a), Math.min(b, ayaRanges[j].end) - a, j]);
+    }
+    for (const [node, s, e, j] of jobs.reverse()) { // من الآخر، فلا تتحرّك مواضع ما قبله في العقدة نفسها
+      if (!node.data.slice(s, e).trim()) continue;
+      const r = document.createRange(); r.setStart(node, s); r.setEnd(node, e);
+      const el = document.createElement('span'); el.className = 'aya'; el.dataset.i = j;
+      r.surroundContents(el);
+    }
+  }
+  function unwrapAyat() {
+    ayaRanges = [];
+    contentEl.querySelectorAll('.aya').forEach((el) => { const p = el.parentNode; el.replaceWith(...el.childNodes); p.normalize(); });
+    document.querySelectorAll('#reader .pdf-aya-layer').forEach((l) => l.remove());
+  }
+  // هل الحروف محفوظة معكوسة؟ («ال» في أول الكلمات تصير «لا» في آخرها)
+  function visualOrder(t) { const x = t.normalize('NFKC'); return (x.match(/لا(?![\u0621-\u064A])/g) || []).length > (x.match(/(^|[^\u0621-\u064A])ال/g) || []).length; }
+  // صفحة PDF: خطٌّ تحت الآية في طبقة فوق الصورة (نص الطبقة شفّاف)
+  async function markPdfAyat(tl) {
+    const host = tl.parentElement; if (!host) return;
+    const old = host.querySelector('.pdf-aya-layer'); if (old) old.remove();
+    if (!ayatOn()) return;
+    let nodes = [], t = '';
+    const w = document.createTreeWalker(tl, NodeFilter.SHOW_ALL); let n;
+    while ((n = w.nextNode())) { if (n.nodeType === 3) { nodes.push({ at: t.length, n }); t += n.data; } else if (n.nodeName === 'BR') t += '\n'; }
+    const PF = /[\uFB50-\uFD3D\uFD40-\uFDFB\uFE70-\uFEFC]/;
+    if ((t.match(/[\uFE80-\uFEFC]/g) || []).length > t.length * 0.2 && visualOrder(t)) {
+      // ملفات تحفظ الحروف كما تُرى (من اليسار): نرتّب القطع من اليمين سطراً سطراً ونعكس حروف كل قطعة
+      const L = nodes.map((x) => ({ ...x, r: x.n.parentElement.getBoundingClientRect() })).filter((x) => x.r.width).sort((x, y) => x.r.top - y.r.top);
+      const lines = [];
+      for (const x of L) { const c = x.r.top + x.r.height / 2, l = lines[lines.length - 1]; if (l && Math.abs(l.c - c) < x.r.height * 0.6) l.v.push(x); else lines.push({ c, v: [x] }); }
+      nodes = []; t = '';
+      for (const l of lines) { for (const x of l.v.sort((p, q) => q.r.right - p.r.right)) { const rev = PF.test(x.n.data); nodes.push({ at: t.length, n: x.n, rev }); t += rev ? [...x.n.data].reverse().join('') : x.n.data; } t += '\n'; }
+    }
+    if (t.length < 12) return;
+    let f; try { f = await Quran.find(t); } catch { return; }
+    if (!f.length || !tl.isConnected || (nodes[0] && !nodes[0].n.isConnected)) return;
+    const layer = document.createElement('div'); layer.className = 'pdf-aya-layer';
+    const base = tl.getBoundingClientRect(), k = (tl.offsetWidth / base.width) || 1;
+    for (const x of f) for (const y of nodes) {
+      const len = y.n.data.length; let i = Math.max(0, x.start - y.at), j = Math.min(len, x.end - y.at);
+      if (i >= j) continue;
+      if (y.rev) [i, j] = [len - j, len - i];
+      const r = document.createRange(); r.setStart(y.n, i); r.setEnd(y.n, j);
+      for (const c of r.getClientRects()) {
+        if (c.width < 1 || c.height < 3) continue;
+        const d = document.createElement('div'); d.className = 'pdf-aya'; d._aya = x;
+        d.style.cssText = `left:${(c.left - base.left) * k}px;top:${(c.top - base.top) * k}px;width:${c.width * k}px;height:${c.height * k}px`;
+        layer.appendChild(d);
+      }
+    }
+    layer.style.cssText = `left:${tl.offsetLeft}px;top:${tl.offsetTop}px;width:${tl.offsetWidth}px;height:${tl.offsetHeight}px`;
+    const dup = host.querySelector('.pdf-aya-layer'); if (dup) dup.remove();
+    host.insertBefore(layer, tl);
+  }
+
+  /* بطاقة الآية: السورة والرقم والنص المضبوط، ثم التفسير الذي يختاره القارئ */
+  function openAya(x, rect) {
+    const bubble = $('#define-bubble'), body = $('#db-body');
+    let list = Quran.verses(x.p, x.n), more = false, src = '';
+    try { src = localStorage.getItem('midad-tafsir-src') || ''; } catch {}
+    const AR = (n) => String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]);
+    const place = () => {
+      const bw = bubble.offsetWidth || 340, bh = bubble.offsetHeight || 200;
+      bubble.style.left = Math.max(8, Math.min((rect ? rect.left + rect.width / 2 : innerWidth / 2) - bw / 2, innerWidth - bw - 8)) + 'px';
+      let top = rect ? rect.bottom + 10 : 80;
+      if (top + bh > innerHeight - 8) top = rect && rect.top - bh - 10 >= 8 ? rect.top - bh - 10 : Math.max(8, innerHeight - bh - 8);
+      bubble.style.top = top + 'px';
+    };
+    const refOf = () => { const a = list[0], b = list[list.length - 1]; return `${a.name}: ${AR(a.a)}${a.ai !== b.ai ? '–' + AR(b.a) : ''}`; };
+    function draw() {
+      const a = list[0], b = list[list.length - 1];
+      const prev = Quran.verse(a.ai - 1), next = Quran.verse(b.ai + 1), others = x.places.filter((p) => !list.some((v) => v.s === p.s && v.a === p.a));
+      const shown = list.length > 8 && !more ? list.slice(0, 8) : list;
+      body.innerHTML = `
+        <div class="ay-ref">سورة ${esc(refOf())}</div>
+        ${prev && prev.s === a.s ? '<button class="ay-ext" data-e="-1">▴ الآية السابقة</button>' : ''}
+        <div class="ay-text">${shown.map((v) => v.words.map((w, i) => (v.hit.size && v.hit.size < v.words.length && v.hit.has(i) ? `<b>${esc(w)}</b>` : esc(w))).join(' ') + ` <i>﴿${AR(v.a)}﴾</i>`).join(' ')}</div>
+        ${shown.length < list.length ? `<button class="ay-ext" data-e="all">اعرض بقية الآيات (${list.length - shown.length})</button>` : ''}
+        ${next && next.s === b.s ? '<button class="ay-ext" data-e="1">▾ الآية التالية</button>' : ''}
+        ${x.diffs.length ? `<p class="ay-diff">⚠ في الكتاب ${x.diffs.map((d) => `«${esc(d.book)}» وفي المصحف «${esc(d.q)}»`).join('، ')} — قد يكون خطأ طباعة أو قراءة أخرى.</p>` : ''}
+        ${others.length ? `<p class="ay-more">وردت هذه العبارة أيضاً في: ${others.slice(0, 6).map((p) => `${esc(p.name)} ${AR(p.a)}`).join('، ')}${others.length > 6 ? ` و${others.length - 6} غيرها` : ''}</p>` : ''}
+        <div class="dw-acts"><button class="ay-copy">📋 نسخ مع المرجع</button></div>
+        <div class="ay-src"><span>التفسير:</span>${Object.entries(Quran.TAFSIR).map(([k, l]) => `<button data-src="${k}" class="${src === k ? 'on' : ''}" aria-pressed="${src === k}">${l}</button>`).join('')}</div>
+        <div class="ay-taf"></div>
+        <p class="ay-credit">نص القرآن: <a href="https://tanzil.net" target="_blank" rel="noopener">مشروع تنزيل</a></p>`;
+      body.querySelectorAll('.ay-ext').forEach((el) => (el.onclick = () => {
+        if (el.dataset.e === 'all') more = true; else if (el.dataset.e === '1') list = [...list, next]; else list = [prev, ...list];
+        draw();
+      }));
+      body.querySelector('.ay-copy').onclick = async () => {
+        const t = `﴿${list.map((v) => v.words.join(' ')).join(' ۝ ')}﴾ [${refOf()}]`;
+        try { await navigator.clipboard.writeText(t); Library.toast('✓ نُسخت الآية مع مرجعها', 'gold'); } catch { Library.toast('تعذّر النسخ'); }
+      };
+      body.querySelectorAll('[data-src]').forEach((el) => (el.onclick = () => { src = src === el.dataset.src ? '' : el.dataset.src; try { localStorage.setItem('midad-tafsir-src', src); } catch {} draw(); }));
+      if (src) showTafsir();
+      place();
+    }
+    async function showTafsir() {
+      const box = body.querySelector('.ay-taf'), want = list.slice(0, 5), s0 = src;
+      box.innerHTML = '<span class="ai-typing"><i></i><i></i><i></i></span>';
+      try {
+        const ts = await Promise.all(want.map((v) => Quran.tafsir(s0, v.s, v.a)));
+        if (!box.isConnected) return;
+        box.innerHTML = ts.map((t, i) => `<p>${want.length > 1 ? `<b>${AR(want[i].a)}.</b> ` : ''}${esc(t)}</p>`).join('') + (list.length > want.length ? '<p class="ay-more">يُعرض تفسير أول خمس آيات.</p>' : '');
+      } catch { if (box.isConnected) box.innerHTML = '<p class="ay-more">تعذّر جلب التفسير — يحتاج اتصالاً بالإنترنت أول مرة.</p>'; }
+      place();
+    }
+    $('#db-word').hidden = true;
+    aiBubble.tok = (aiBubble.tok || 0) + 1; // نتيجة معنى متأخرة لا تكتب فوق البطاقة
+    bubble.classList.add('is-aya'); bubble.hidden = false;
+    draw(); body.scrollTop = 0;
   }
 
   function paginate() {
@@ -891,6 +1038,7 @@ const Reader = (() => {
     const myToken = renderToken;
     const cssVp = page.getViewport({ scale: cssScale });
     tl.innerHTML = '';
+    { const al = tl.parentElement.querySelector('.pdf-aya-layer'); if (al) al.remove(); }
     tl.style.width = cssVp.width + 'px';
     tl.style.height = cssVp.height + 'px';
     tl.style.setProperty('--scale-factor', cssScale);
@@ -902,7 +1050,7 @@ const Reader = (() => {
       hasText = tc.items.map((i) => i.str).join('').replace(/\s+/g, '').length > 15;
       await pdfjsLib.renderTextLayer({ textContentSource: tc, container: tl, viewport: cssVp, textDivs: [] }).promise;
     } catch (e) { /* بعض الصفحات بلا نص */ }
-    if (myToken === renderToken) loAttach(tl, page.pageNumber, cssVp.width, cssVp.height, hasText);
+    if (myToken === renderToken) { if (hasText) markPdfAyat(tl); loAttach(tl, page.pageNumber, cssVp.width, cssVp.height, hasText); }
   }
 
   // رسم مستطيلات التظليل المحفوظة للصفحة الحالية فوق الكنفا
@@ -1106,6 +1254,7 @@ const Reader = (() => {
       hasText = tc.items.map((i) => i.str).join('').replace(/\s+/g, '').length > 15;
       await pdfjsLib.renderTextLayer({ textContentSource: tc, container: tl, viewport: page.getViewport({ scale: cssScale }), textDivs: [] }).promise;
     } catch (e) { /* صفحة بلا نص */ }
+    if (hasText) markPdfAyat(tl);
     loAttach(tl, page.pageNumber, w, h, hasText);
   }
 
@@ -1471,6 +1620,7 @@ const Reader = (() => {
     tl.innerHTML = '';
     tl.appendChild(frag);
     tl.classList.add('lo');
+    markPdfAyat(tl);
   }
   // يُستدعى بعد بناء طبقة النص: صفحة بلا نص ⇒ القراءة الحيّة
   async function loAttach(tl, n, w, h, hasText) {
@@ -2747,13 +2897,13 @@ ${text}`;
   }
 
   /* ═══════ القاموس الفوري (معنى بالذكاء الاصطناعي) ═══════ */
-  function hideDefineBubble() { $('#define-bubble').hidden = true; }
+  function hideDefineBubble() { const b = $('#define-bubble'); b.hidden = true; b.classList.remove('is-aya'); }
 
   // فقاعة ذكاء مشتركة (المعنى/الترجمة): تعرض العنوان وتنتظر نتيجة الاستدعاء
   async function aiBubble(title, rect, invokeBody, opts = {}) {
     const cached = opts.cacheKey ? dictGet(opts.cacheKey) : null;
     if (!cached && Library.needAI && Library.needAI('معنى الكلمات والترجمة')) return;
-    const bubble = $('#define-bubble');
+    const bubble = $('#define-bubble'); bubble.classList.remove('is-aya');
     $('#db-word').hidden = false;
     $('#db-word').textContent = title.length > 60 ? title.slice(0, 60) + '…' : title;
     $('#db-body').innerHTML = '<span class="ai-typing"><i></i><i></i><i></i></span>';
@@ -2883,7 +3033,7 @@ ${text}`;
   }
   // بطاقة بديلة حين لا يتوفّر الذكاء: نطق + المعجم على الويب + تفعيل المعجم الذكي
   function dictFallback(word, rect) {
-    const bubble = $('#define-bubble');
+    const bubble = $('#define-bubble'); bubble.classList.remove('is-aya');
     $('#db-word').hidden = true;
     $('#db-body').innerHTML = `<div class="dw-head"><span class="dw-word">${esc(word)}</span></div>
       <p class="dw-mean">المعجم الذكي (التشكيل والجذر والمعنى في السياق) يحتاج مفتاح Gemini المجاني. في الأثناء:</p>
@@ -3453,6 +3603,15 @@ ${text}`;
     { const fr = $('#focus-row'); if (fr) fr.querySelectorAll('button').forEach((b) => {
       b.onclick = () => { settings.focusMode = b.dataset.focus === '1'; Store.saveSettings(settings); applySettings(); };
     }); }
+    { const yr = $('#ayat-row'); if (yr) yr.querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', (b.dataset.ay === '1') === ayatOn());
+      b.onclick = () => {
+        try { localStorage.setItem('midad-ayat', b.dataset.ay); } catch {}
+        yr.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+        unwrapAyat();
+        if (ayatOn()) { if (isPdf) document.querySelectorAll('#reader .pdf-textlayer').forEach((tl) => markPdfAyat(tl)); else markAyat(); }
+      };
+    }); }
     // القراءة الحيّة للصفحات المصوّرة (Tesseract على الجهاز)
     { const lr = $('#liveocr-row'); if (lr) lr.querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', (b.dataset.lo === '1') === liveOcrOn());
@@ -3534,6 +3693,7 @@ ${text}`;
 
     const dark = settings.theme === 'custom' ? luminance(paper) <= 0.45 : DARK_THEMES.includes(settings.theme);
     r.classList.toggle('pdf-dark', isPdf && dark);
+    r.classList.toggle('ink-light', dark); // حبر فاتح على ورق داكن (لون الآيات)
     r.classList.toggle('mode-scroll', !isPdf && settings.flip === 'scroll');
     r.classList.toggle('pdf-scroll', pdfScrollActive());
     r.classList.toggle('focus-mode', !!settings.focusMode);
@@ -3729,6 +3889,7 @@ ${text}`;
     const pop = $('#hl-popup');
     pop.hidden = false;
     $('#hl-del-btn').hidden = !existing;
+    checkSelAya();
     $('#hl-note-btn').textContent = existing ? '📝 تعديل الملاحظة' : '📝 تظليل + ملاحظة';
     { // تحديد كلمة واحدة ⇒ زر «معنى» في المقدّمة وبارز (القاموس أرجح ما يريده القارئ)
       const db = $('#hl-define-btn'); let t = '';
@@ -3745,6 +3906,15 @@ ${text}`;
     let top = rect.top - h - 12;
     if (top < 8) top = Math.min(rect.bottom + 12, innerHeight - h - 8);
     pop.style.top = Math.max(8, top) + 'px';
+  }
+  // زر «الآية» لا يظهر إلا إن وُجد النص المحدَّد في المصحف
+  let selAyaTok = 0;
+  async function checkSelAya() {
+    const btn = $('#hl-aya-btn'), tok = ++selAyaTok; if (!btn) return;
+    btn.hidden = true;
+    const t = pendingSel ? pendingSel.text : pendingPdfSel ? pendingPdfSel.text : '';
+    if (!window.Quran || !t || !/\s/.test(t.trim())) return;
+    try { const r = await Quran.lookup(t); if (r && tok === selAyaTok) btn.hidden = false; } catch {}
   }
   function hideHlPopup() { $('#hl-popup').hidden = true; pendingSel = null; pendingPdfSel = null; }
 
@@ -4445,6 +4615,7 @@ ${text}`;
         const sel = getSelection();
         if (sel && !sel.isCollapsed) { if (isPdf) onPdfSelection(); else onTextSelection(); return; }
         if (!$('#hl-popup').hidden) { hideHlPopup(); return; }
+        if (!$('#define-bubble').hidden && $('#define-bubble').classList.contains('is-aya')) { hideDefineBubble(); return; }
         // نقر على تظليل نصي موجود
         const mark = e.target.closest && e.target.closest('mark.hl');
         if (mark) {
@@ -4463,6 +4634,13 @@ ${text}`;
             showHlPopup(phl.getBoundingClientRect(), true);
             return;
           }
+        }
+        // نقر على آية قرآنية معلَّمة
+        if (Math.abs(dx) <= 12 && Math.abs(dy) <= 12 && !drawMode) {
+          const ay = e.target.closest && e.target.closest('.aya');
+          if (ay && ayaRanges[+ay.dataset.i]) { openAya(ayaRanges[+ay.dataset.i], ay.getBoundingClientRect()); return; }
+          const pa = isPdf && document.elementsFromPoint(e.clientX, e.clientY).find((el) => el._aya);
+          if (pa) { openAya(pa._aya, pa.getBoundingClientRect()); return; }
         }
         if (e.target.closest('.r-nav, .r-ribbon, button, #r-draw, .tts-caption, #zoom-pill')) return;
         // صفحات الـPDF المتصلة تُعدّ تمريراً حتى لو اختير «تقليب» (تكبير/وضع متصل)
@@ -4551,6 +4729,12 @@ ${text}`;
         hideHlPopup(); pendingPdfMark = null;
         if (txt) defineWord(txt.trim(), rect);
       };
+      { const ab = $('#hl-aya-btn'); if (ab) ab.onclick = async () => {
+        const txt = selText(), rect = selRect();
+        hideHlPopup(); pendingPdfMark = null;
+        let r = null; try { r = await Quran.lookup(txt); } catch { return Library.toast('تعذّر تحميل نص القرآن — يحتاج اتصالاً أول مرة'); }
+        if (r) openAya(r, rect); else Library.toast('لم أجد هذا النص في القرآن الكريم');
+      }; }
       { const tb = $('#hl-translate-btn'); if (tb) tb.onclick = () => {
         const txt = selText(), rect = selRect();
         hideHlPopup(); pendingPdfMark = null;
