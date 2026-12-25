@@ -429,7 +429,8 @@ const Reader = (() => {
   function openAya(x, rect) {
     const bubble = $('#define-bubble'), body = $('#db-body');
     let list = Quran.verses(x.p, x.n), more = false, src = '';
-    try { src = localStorage.getItem('midad-tafsir-src') || ''; } catch {}
+    try { src = localStorage.getItem('midad-tafsir-src') || ''; localStorage.removeItem('midad-tafsir'); } catch {}
+    if (!Quran.TAFSIR[src]) src = '';
     const AR = (n) => String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]);
     const place = () => {
       const bw = bubble.offsetWidth || 340, bh = bubble.offsetHeight || 200;
@@ -452,7 +453,7 @@ const Reader = (() => {
         ${x.diffs.length ? `<p class="ay-diff">⚠ في الكتاب ${x.diffs.map((d) => `«${esc(d.book)}» وفي المصحف «${esc(d.q)}»`).join('، ')} — قد يكون خطأ طباعة أو قراءة أخرى.</p>` : ''}
         ${others.length ? `<p class="ay-more">وردت هذه العبارة أيضاً في: ${others.slice(0, 6).map((p) => `${esc(p.name)} ${AR(p.a)}`).join('، ')}${others.length > 6 ? ` و${others.length - 6} غيرها` : ''}</p>` : ''}
         <div class="dw-acts"><button class="ay-copy">📋 نسخ مع المرجع</button></div>
-        <div class="ay-src"><span>التفسير:</span>${Object.entries(Quran.TAFSIR).map(([k, l]) => `<button data-src="${k}" class="${src === k ? 'on' : ''}" aria-pressed="${src === k}">${l}</button>`).join('')}</div>
+        <div class="ay-src"><span>التفسير:</span>${Object.entries(Quran.TAFSIR).map(([k, l]) => `<button data-src="${k}" class="${src === k ? 'on' : ''}" title="${esc(l.full)}" aria-pressed="${src === k}">${esc(l.label)}</button>`).join('')}</div>
         <div class="ay-taf"></div>
         <p class="ay-credit">نص القرآن: <a href="https://tanzil.net" target="_blank" rel="noopener">مشروع تنزيل</a></p>`;
       body.querySelectorAll('.ay-ext').forEach((el) => (el.onclick = () => {
@@ -471,10 +472,19 @@ const Reader = (() => {
       const box = body.querySelector('.ay-taf'), want = list.slice(0, 5), s0 = src;
       box.innerHTML = '<span class="ai-typing"><i></i><i></i><i></i></span>';
       try {
-        const ts = await Promise.all(want.map((v) => Quran.tafsir(s0, v.s, v.a)));
+        const slow = setTimeout(() => { if (box.isConnected) { box.insertAdjacentHTML('beforeend', '<p class="ay-more">يُنزَّل مجلد التفسير إلى جهازك أول مرة فقط…</p>'); place(); } }, 700);
+        const gs = [], none = [];
+        try { for (const v of want) { const g = await Quran.tafsir(s0, v.s, v.a); if (!g) none.push(v); else if (!gs.includes(g)) gs.push(g); } } finally { clearTimeout(slow); }
         if (!box.isConnected) return;
-        box.innerHTML = ts.map((t, i) => `<p>${want.length > 1 ? `<b>${AR(want[i].a)}.</b> ` : ''}${esc(t)}</p>`).join('') + (list.length > want.length ? '<p class="ay-more">يُعرض تفسير أول خمس آيات.</p>' : '');
-      } catch { if (box.isConnected) box.innerHTML = '<p class="ay-more">تعذّر جلب التفسير — يحتاج اتصالاً بالإنترنت أول مرة.</p>'; }
+        const para = (t) => t.split('\n').map((x) => `<p>${esc(x).replace(/﴿[^﴾]*﴾/g, '<span class="ay-q">$&</span>')}</p>`).join('');
+        box.innerHTML = gs.map((g, i) => {
+          const head = want.length > 1 || g.from !== g.to ? `<div class="ay-th">${g.from === g.to ? 'الآية ' + AR(g.from) : `الآيات ${AR(g.from)}–${AR(g.to)}`}</div>` : '';
+          return `<div class="ay-seg">${head}<div class="ay-tx${g.text.length > 900 ? ' cut' : ''}">${para(g.text)}</div>${g.text.length > 900 ? `<button class="ay-ext" data-full="${i}">اعرض التفسير كاملاً</button>` : ''}</div>`;
+        }).join('') + (none.length ? `<p class="ay-more">لا يوجد في هذا الكتاب تفسير مستقل ${none.length > 1 ? 'للآيات' : 'للآية'} ${none.map((v) => AR(v.a)).join('، ')}.</p>` : '')
+          + (list.length > want.length ? '<p class="ay-more">يُعرض تفسير أول خمس آيات.</p>' : '')
+          + `<p class="ay-credit">${esc(Quran.TAFSIR[s0].full)} · عن <a href="https://lib.rafed.net/view.php?type=c_fbook&b_id=${Quran.TAFSIR[s0].vols[0][0]}" target="_blank" rel="noopener">مكتبة رافد</a></p>`;
+        box.querySelectorAll('[data-full]').forEach((el) => (el.onclick = () => { el.previousElementSibling.classList.remove('cut'); el.remove(); place(); }));
+      } catch (e) { if (box.isConnected) box.innerHTML = `<p class="ay-more">${navigator.onLine === false || (e && e.message === 'offline') ? 'يحتاج التفسير اتصالاً بالإنترنت أول مرة، ثم يعمل دونه.' : 'تعذّر جلب التفسير الآن — حاول بعد قليل.'}</p>`; }
       place();
     }
     $('#db-word').hidden = true;

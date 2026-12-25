@@ -193,22 +193,131 @@ const Quran = (() => {
   const verse = (ai) => (D && D.ay[ai] ? { ...ref(ai), ai, words: D.ay[ai].words, hit: new Set() } : null);
   const indexOf = (s, a) => D.ay.findIndex((y) => y.s === s && y.a === a);
 
-  /* ── التفسير (يحتاج اتصالاً أول مرة، ثم يُحفظ) — المصدر يختاره القارئ ── */
-  const TAFSIR = { muyassar: 'التفسير الميسّر', jalalayn: 'تفسير الجلالين' };
-  const TKEY = 'midad-tafsir';
+  /* ── التفسير: متون شيعية من مكتبة رافد، يُنزَّل مجلد السورة مرة واحدة إلى الجهاز ثم يعمل بلا اتصال.
+     vols: [رقم الكتاب في رافد، أول سورة فيه، عدد صفحاته] */
+  const TAFSIR = {
+    mubin: { label: 'المبين', full: 'التفسير المبين — محمد جواد مغنية', vols: [['4412', 1, 830]] },
+    wajiz: { label: 'الوجيز', full: 'الوجيز في تفسير القرآن العزيز — علي بن الحسين بن أبي جامع العاملي', vols: [['3840', 1, 528], ['3841', 9, 538], ['3842', 33, 584]] },
+    safi: { label: 'الصافي', full: 'تفسير الصافي — الفيض الكاشاني', vols: [['3028', 1, 528], ['3029', 5, 479], ['3034', 12, 452], ['3035', 25, 412], ['3040', 45, 400]] },
+  };
+  // «٤١ ـ ٤٢ ـ» أو «[٧] ـ» أو «(٢٠٦)» في أول الفقرة
+  const MARK = /^[\s(\[«]*([٠-٩]{1,3})[\s)\]»]*(?:[ـ\-–,،و\s]+[(\[]?([٠-٩]{1,3})[)\]]?(?=\s*[ـ\-–)\]]))?/;
+  const num = (t) => +t.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+  /* يقسّم فقرات المجلد على الآيات ⇒ مقاطع [{s, from, to, text}]. الرقم وحده لا يكفي (القوائم والحواشي مرقّمة
+     أيضاً): يُطابَق لفظ الآية المقتبس بعده بنصّ المصحف، ثم تُختار أطول سلسلة مواضع متصاعدة في المجلد كله،
+     فلا يضلّ التقسيم إن سقطت آيات أو اقتُبست آية من سورة أخرى. */
+  function splitTafsir(paras, s0, s1 = 115) {
+    const lo = D.ay.findIndex((y) => y.s === s0), hiAt = D.ay.findIndex((y) => y.s === s1), hi = hiAt < 0 ? D.ay.length : hiAt;
+    const byA = new Map();
+    for (let ai = lo; ai < hi; ai++) { const y = D.ay[ai]; if (!y.sk) y.sk = skel(y.words.join('')); const l = byA.get(y.a); if (l) l.push(ai); else byA.set(y.a, [ai]); }
+    const items = [];
+    for (let t of paras) {
+      if (t[0] === '+') { t = t.slice(1); const l = items[items.length - 1]; if (l && !MARK.test(t)) { l.t += ' ' + t; continue; } }
+      const it = { t, ai: -1, c: null, n: 0 }; items.push(it);
+      // البسملة آية في الفاتحة، وفاصل بين السور في غيرها
+      if (s0 === 1 && items.length < 400 && !items.some((x) => x.bas) && /^[^\u0621-\u064A]*بسم الله الرحمن الرحيم/.test(t.replace(MARKS, '')) && /[٠-٩]/.test(t.slice(0, 6))) { it.bas = true; it.c = [[0, 3]]; it.n = 1; it.cut = (MARK.exec(t) || [''])[0].length; continue; }
+      if (t[0] === '#' || (t.length < 60 && /^﴿?\s*بسم الله الرحمن الرحيم/.test(t.replace(MARKS, '')))) { it.stop = true; continue; }
+      const m = MARK.exec(t); if (!m) continue;
+      it.n = num(m[1]); it.cut = m[0].length;
+      const q = /^[^﴿]{0,40}﴿([^﴾]+)﴾/.exec(t.slice(it.cut)); if (!q) continue;
+      it.c = [];
+      const qs = skel(q[1].replace(/[^\u0621-\u06FF]/g, '')).slice(0, 14);
+      if (qs.length > 1) for (let d = -2; d <= 2; d++) for (const ai of byA.get(it.n + d) || []) {
+        const v = D.ay[ai].sk, w = v.startsWith(qs) ? (d ? 1.5 : 3) : qs.length > 3 && v.includes(qs) ? (d ? 0.5 : 1) : 0;
+        if (w) it.c.push([ai, w]);
+      }
+    }
+    // أثقل سلسلة متصاعدة (شجرة فنويك على موضع الآية)
+    const N = hi - lo, tree = new Array(N + 1).fill(null), nodes = [];
+    const top = (i) => { let b = null; for (; i > 0; i -= i & -i) if (tree[i] && (!b || tree[i].w > b.w)) b = tree[i]; return b; };
+    for (const it of items) if (it.c && it.c.length) {
+      const add = it.c.map(([ai, w]) => { const pv = top(ai - lo); return { it, ai, pv, w: w + (pv ? pv.w : 0) }; });
+      for (const nd of add) for (let i = nd.ai - lo + 1; i <= N; i += i & -i) if (!tree[i] || tree[i].w < nd.w) tree[i] = nd;
+    }
+    for (let nd = top(N); nd; nd = nd.pv) { nd.it.ai = nd.ai; nodes.push(nd); }
+    // لفظ فيه خطأ طباعة، لكن رقمه هو التالي تماماً وما بعده لا يخالفه
+    let nextAi = hi; const lim = items.map(() => 0);
+    for (let i = items.length - 1; i >= 0; i--) { lim[i] = nextAi; if (items[i].ai >= 0) nextAi = items[i].ai; }
+    const out = []; let cur = lo - 1, seg = null, open = false;
+    items.forEach((it, i) => {
+      if (it.stop) { open = false; return; }
+      if (it.ai < 0 && it.c && cur + 1 < lim[i] && D.ay[cur + 1].a === it.n) it.ai = cur + 1;
+      if (it.ai >= 0) {
+        const y = D.ay[it.ai];
+        seg = { s: y.s, from: y.a, to: 0, text: it.t.slice(it.cut).replace(/^[\s)\]ـ\-–]+/, '') };
+        out.push(seg); cur = it.ai; open = true;
+      } else if (open) seg.text += '\n' + it.t;
+    });
+    const len = {}; for (const y of D.ay) len[y.s] = y.a;
+    out.forEach((g, i) => { const nx = out[i + 1]; g.to = nx && nx.s === g.s ? nx.from - 1 : len[g.s]; });
+    return out;
+  }
+  const vols = new Map(); // رقم المجلد ⇒ وعد بمقاطعه
+  const volOf = (src, s) => { const l = TAFSIR[src].vols, i = l.findLastIndex ? l.findLastIndex((x) => x[1] <= s) : l.length - 1 - [...l].reverse().findIndex((x) => x[1] <= s); return [...l[i], l[i + 1] ? l[i + 1][1] : 115]; };
+
+  // صفحات المجلد من مكتبة رافد (عبر الخادم الوسيط). الموقع يفشل إن طُلبت مئات الصفحات دفعةً، ويتخطى الناقص عنده
+  // حين يعدّ الدفعة ⇒ دفعات متداخلة، تُشطر إن فشلت، وتُسقط الصفحة التي سبق نصّها
+  async function rafedPages(id, pages) {
+    const get = async (a, b) => {
+      const r = await Cloud.invokeFnRaw('alfeker', { action: 'fetch', url: `https://lib.rafed.net/print.php?type=p_book&book=${id}&from=${a}&to=${b}` });
+      const t = r.ok ? await r.text() : ''; if (!t.includes('pgcontent')) throw new Error('tafsir'); return t;
+    };
+    const range = async (a, b) => {
+      try { return [await get(a, b)]; }
+      catch (e) { if (b - a < 80 || navigator.onLine === false) throw e; const m = (a + b) >> 1; return [...await range(a, m), ...await range(Math.max(a, m - 40), b)]; }
+    };
+    const starts = []; for (let f = 1; f === 1 || pages - f >= 40; f += 260) starts.push(f);
+    const got = await Promise.all(starts.map((f) => range(f, Math.min(pages, f + 299))));
+    const seen = new Set(), out = [];
+    for (const h of got.flat()) for (const ch of h.split('class="page booksize"').slice(1)) {
+      const body = (/<div class="pgcontent">([\s\S]*?)<\/div>/.exec(ch) || [])[1] || '';
+      if (body.length > 200) { if (seen.has(body)) continue; seen.add(body); }
+      out.push(body);
+    }
+    return out;
+  }
+  const ENT = { amp: '&', quot: '"', lt: '<', gt: '>', nbsp: ' ' };
+  const plain = (h) => h.replace(/<[^>]+>/g, '').replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&(amp|quot|lt|gt|nbsp);/g, (_, k) => ENT[k]);
+  /* متن التفسير فقراتٍ: عناوين السور «# …»، والآيات بين ﴿﴾، وما بعد خط الصفحة (حواشي المحقق) محذوف.
+     «+» في أول الفقرة: تكملة فقرة انقطعت بنهاية الصفحة. */
+  function tafsirParas(pages) {
+    const out = [];
+    for (let body of pages) {
+      const line = body.search(/<p\s+class=["']?rfdLine/); if (line >= 0) body = body.slice(0, line);
+      let first = true;
+      for (const m of body.matchAll(/<p(?:\s+class=["']?([\w-]+)["']?)?[^>]*>([\s\S]*?)<\/p>/g)) {
+        const cls = m[1] || ''; if (/^rfdFootnote/.test(cls)) continue;
+        const t = plain(m[2].replace(/<br\s*\/?>/gi, ' ')
+          .replace(/<span class=["']?rfdFootnotenum["']?>[\s\S]*?<\/span>/g, ' ')
+          .replace(/(?:<span class=["']?rfdAlaem["']?>\(<\/span>)?\s*<span class=["']?rfdAie["']?>([\s\S]*?)<\/span>\s*(?:<span class=["']?rfdAlaem["']?>\)<\/span>)?/g, ' ﴿$1﴾ '))
+          .replace(/﴿\s*﴾/g, '').replace(/\s+/g, ' ').replace(/﴿\s+/g, '﴿').replace(/\s+﴾/g, '﴾').replace(/ ([.،؛:؟!])(?=\s|$)/g, '$1').trim();
+        if (!t || /\.{8,}/.test(t)) continue; // أسطر الفهرس المنقّطة
+        if (/Bold|Center|Heading/i.test(cls) && t.length < 140 && !t.includes('﴿')) { if (/سور|فهرس/.test(t.replace(MARKS, ''))) out.push('# ' + t); continue; }
+        out.push((first ? '+' : '') + t); first = false;
+      }
+    }
+    return out;
+  }
+  function volume([id, s0, pages, s1]) {
+    if (!vols.has(id)) vols.set(id, (async () => {
+      await load();
+      let paras = null; try { paras = await Store.getMisc('tafsir', id); } catch {}
+      if (!Array.isArray(paras) || !paras.length) {
+        if (!window.Cloud || !Cloud.fnReady || !Cloud.fnReady()) throw new Error('offline');
+        paras = tafsirParas(await rafedPages(id, pages)); if (paras.length < 50) throw new Error('tafsir');
+        try { await Store.putMisc('tafsir', id, paras); } catch {}
+      }
+      return splitTafsir(paras, s0, s1);
+    })().catch((e) => { vols.delete(id); throw e; }));
+    return vols.get(id);
+  }
+  // مقطع التفسير الذي يشمل الآية، أو null إن لم يفسّرها الكتاب
   async function tafsir(src, s, a) {
-    let c = {}; try { c = JSON.parse(localStorage.getItem(TKEY) || '{}') || {}; } catch {}
-    const k = `${src}:${s}:${a}`;
-    if (c[k]) return c[k];
-    const r = await fetch(`https://api.alquran.cloud/v1/ayah/${s}:${a}/ar.${src}`);
-    const d = r.ok ? await r.json() : null, t = d && d.data && d.data.text;
-    if (!t) throw new Error('tafsir');
-    c[k] = t; const ks = Object.keys(c); if (ks.length > 250) ks.slice(0, ks.length - 250).forEach((x) => delete c[x]);
-    try { localStorage.setItem(TKEY, JSON.stringify(c)); } catch {}
-    return t;
+    const g = (await volume(volOf(src, s))).find((x) => x.s === s && x.from <= a && a <= x.to);
+    return g || null;
   }
 
   const enabled = () => { try { return localStorage.getItem('midad-ayat') !== '0'; } catch { return true; } };
-  return { load, find, lookup, verses, verse, indexOf, tafsir, TAFSIR, enabled, NAMES, _build: (t) => (D = build(t)) };
+  return { load, find, lookup, verses, verse, indexOf, tafsir, TAFSIR, enabled, NAMES, _split: splitTafsir, _paras: tafsirParas, _pages: rafedPages, _build: (t) => (D = build(t)) };
 })();
 window.Quran = Quran;
