@@ -847,5 +847,6 @@
 .define-bubble .ay-taf .ay-q { color: #9fe3c6; }
 .define-bubble .ay-taf .ay-th { font-size: 12.5px; color: #ffe9bd; margin-top: 12px; }
 .define-bubble .ay-taf .ay-tx.cut { max-height: 260px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent); }
+.define-bubble .ay-taf .ay-here { border-inline-start: 2px solid rgba(26,155,108,.8); padding-inline-start: 9px; }
 .define-bubble .ay-credit { font-size: 11px; color: #857c99; margin: 10px 0 0; }
 .define-bubble .ay-credit a { color: inherit; text-decoration: underline; }

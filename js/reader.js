@@ -473,17 +473,23 @@ const Reader = (() => {
       box.innerHTML = '<span class="ai-typing"><i></i><i></i><i></i></span>';
       try {
         const slow = setTimeout(() => { if (box.isConnected) { box.insertAdjacentHTML('beforeend', '<p class="ay-more">يُنزَّل مجلد التفسير إلى جهازك أول مرة فقط…</p>'); place(); } }, 700);
-        const gs = [], none = [];
-        try { for (const v of want) { const g = await Quran.tafsir(s0, v.s, v.a); if (!g) none.push(v); else if (!gs.includes(g)) gs.push(g); } } finally { clearTimeout(slow); }
+        const gs = [], none = [], at = []; // at: الفقرة التي يبدأ عندها شرح الآية في المقاطع الطويلة
+        try { for (const v of want) { const g = await Quran.tafsir(s0, v.s, v.a); if (!g) none.push(v); else if (!gs.includes(g)) { gs.push(g); at.push(Quran.TAFSIR[s0].ab ? Quran.focus(g, v.a) : 0); } } } finally { clearTimeout(slow); }
         if (!box.isConnected) return;
         const para = (t) => t.split('\n').map((x) => `<p>${esc(x).replace(/﴿[^﴾]*﴾/g, '<span class="ay-q">$&</span>')}</p>`).join('');
+        const site = Quran.tafsirSite(s0, want[0].s, want[0].a);
         box.innerHTML = gs.map((g, i) => {
           const head = want.length > 1 || g.from !== g.to ? `<div class="ay-th">${g.from === g.to ? 'الآية ' + AR(g.from) : `الآيات ${AR(g.from)}–${AR(g.to)}`}</div>` : '';
-          return `<div class="ay-seg">${head}<div class="ay-tx${g.text.length > 900 ? ' cut' : ''}">${para(g.text)}</div>${g.text.length > 900 ? `<button class="ay-ext" data-full="${i}">اعرض التفسير كاملاً</button>` : ''}</div>`;
+          const long = g.text.length > 900, P = g.text.split('\n');
+          let k = at[i], n = 0; while (long && k < P.length && n < 1600) n += P[k++].length; // المعاينة لا ترسم المقطع كله
+          return `<div class="ay-seg">${head}<div class="ay-tx${long ? ' cut' : ''}">${para(long ? P.slice(at[i], k).join('\n') : g.text)}</div>${long ? `<button class="ay-ext" data-full="${i}">اعرض التفسير كاملاً</button>` : ''}</div>`;
         }).join('') + (none.length ? `<p class="ay-more">لا يوجد في هذا الكتاب تفسير مستقل ${none.length > 1 ? 'للآيات' : 'للآية'} ${none.map((v) => AR(v.a)).join('، ')}.</p>` : '')
           + (list.length > want.length ? '<p class="ay-more">يُعرض تفسير أول خمس آيات.</p>' : '')
-          + `<p class="ay-credit">${esc(Quran.TAFSIR[s0].full)} · عن <a href="https://lib.rafed.net/view.php?type=c_fbook&b_id=${Quran.TAFSIR[s0].vols[0][0]}" target="_blank" rel="noopener">مكتبة رافد</a></p>`;
-        box.querySelectorAll('[data-full]').forEach((el) => (el.onclick = () => { el.previousElementSibling.classList.remove('cut'); el.remove(); place(); }));
+          + `<p class="ay-credit">${esc(Quran.TAFSIR[s0].full)} · عن <a href="${site.url}" target="_blank" rel="noopener">${site.name}</a></p>`;
+        box.querySelectorAll('[data-full]').forEach((el) => (el.onclick = () => {
+          const i = +el.dataset.full, tx = el.previousElementSibling; tx.innerHTML = para(gs[i].text); tx.classList.remove('cut'); el.remove(); place();
+          if (at[i]) { const p = tx.children[at[i]]; p.classList.add('ay-here'); body.scrollTop += p.getBoundingClientRect().top - body.getBoundingClientRect().top - 12; }
+        }));
       } catch (e) { if (box.isConnected) box.innerHTML = `<p class="ay-more">${navigator.onLine === false || (e && e.message === 'offline') ? 'يحتاج التفسير اتصالاً بالإنترنت أول مرة، ثم يعمل دونه.' : 'تعذّر جلب التفسير الآن — حاول بعد قليل.'}</p>`; }
       place();
     }
